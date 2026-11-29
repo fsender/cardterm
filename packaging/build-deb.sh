@@ -23,6 +23,13 @@ VER=$(sed -n 's/^project(cardterm VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
 [ -n "$VER" ] || { echo "无法从 CMakeLists.txt 读取版本号"; exit 1; }
 [ -x "$BIN" ] || { echo "缺少 $BIN, 请先用 Release 预设编译"; exit 1; }
 [ -f "$ICON" ] || { echo "缺少 $ICON (100x100 APPLaunch 图标)"; exit 1; }
+# 防呆：二进制编译期烙入的 CARDTERM_VERSION 必须与 CMakeLists 一致，否则拒打包
+# （2026-11-30 事故：版本升级后未重编 Release 线，deb 打进了旧版本串的旧二进制）。
+strings "$BIN" | grep -qx "$VER" || {
+  echo "版本不一致: $BIN 未烙入 $VER（编译产物过旧）";
+  echo "请先重编 Release 线: cmake --preset aarch64-cross && cmake --build build";
+  exit 1;
+}
 
 DEB="dist/${PKG}_${VER}-${REV}_${ARCH}.deb"
 ROOT=build/deb-root
