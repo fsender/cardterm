@@ -17,6 +17,7 @@
 #include <string>
 
 #include "keyboard.h"
+#include "ime_script.h"   // Script 枚举 + 简繁显示层（唯一定义处）
 
 namespace ime {
 
@@ -41,12 +42,11 @@ bool cn_mode();                 // 当前是否中文模式
 
 // 输入法偏好（config [ime]，session 启动时灌入一次）：
 //   enabled       — 功能开关（enable_zh_cn_input；false 时 begin() 直接失败）
-//   script        — 简繁模式（simplified_traditional，首次生成 rime 用户配置
-//                   luna_pinyin.custom.yaml 用，之后以该 rime 文件为准）：
+//   script        — 简繁模式（simplified_traditional；显示层强制，改完重启
+//                   cardterm 即生效，见 ime_script.h）：
 //                   All 不转换（简繁字形都出候选）/ Simplified 仅简体 / Traditional 仅繁体
 //   custom_symbols — `i` 符号框自定义符号串（custom_symbols；每字符一个符号，
 //                   上限 891 个；空 = 内置全角中文符号表）
-enum class Script { All, Simplified, Traditional };
 void set_prefs(bool enabled, Script script, const std::string& custom_symbols);
 
 bool composing();               // 组词中/符号框显示中（“正在输入中文”：快捷键屏蔽判据）

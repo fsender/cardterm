@@ -24,6 +24,7 @@
 #include "ime.h"
 #include "rime_api.h"
 
+#include "ime_script.h"          // 简繁显示层（两用字/门控字处理 + 纯度过滤）
 #include "exclusive_display.h"   // hw::release（退出守卫：先还原显示）
 
 #include <dlfcn.h>
@@ -50,7 +51,8 @@ bool           s_cn = false;        // 中文输入模式开
 // ── 组词快照（rime 键处理/选词后刷新）─────────────────────────────
 bool                    s_composing = false;
 std::string             s_preedit;
-std::vector<std::string> s_cands;   // 全部候选（绝对序，截 cand_cap()）
+std::vector<std::string> s_cands;   // 全部候选（显示文本，简繁过滤后）
+std::vector<int>        s_cand_map; // 显示序 → rime 候选绝对序（select 用）
 int                     s_page = 0; // 0-based
 int                     s_sel = 0;  // 0-based 页内高亮
 
@@ -139,13 +141,17 @@ int cand_cap(const std::string& pre)
     const char c = pre[0];
     if (c != 'a' && c != 'e' && c != 'o') return kMaxCandsMulti;
   }
+  // sh/ch/zh：两个字符即已展开为多音节候选（sha/she/shi/shou/shu…）→ 90
+  if (pre == "sh" || pre == "ch" || pre == "zh") return kMaxCandsMulti;
   return kMaxCandsOne;
 }
 
 // ── 简体默认（rime 用户配置）──────────────────────────────────────
-// 首次运行向 rime 用户目录写 luna_pinyin.custom.yaml（simplification 开关
-// 默认开 = 简体）；之后该文件的增删改一律尊重用户（删文件/改 reset:0 = 繁体，
-// 用户可借此做简繁转换）。变化在下次引擎加载时重新部署单 schema 生效。
+// 首次运行向 rime 用户目录写 luna_pinyin.custom.yaml；之后该文件的增删改
+// 一律尊重用户（删文件 = 恢复默认，变化在下次引擎加载时重新部署单 schema
+// 生效）。注意：简繁显示由 config.ini [ime] simplified_traditional 在
+// cardterm 显示层强制（见 ime_script.h），本文件的 simplification 开关仅
+// 影响 rime 内部转换、不再影响候选字形。
 constexpr const char* kCustomYamlName = "luna_pinyin.custom.yaml";
 constexpr const char* kStampName      = ".cardterm_luna_pinyin.stamp";
 bool s_pref_enabled = true;                  // config [ime] enable_zh_cn_input
@@ -154,21 +160,15 @@ std::string s_pref_custom_symbols;           // config [ime] custom_symbols
 // 默认 luna_pinyin.custom.yaml（首次生成；此后该文件归用户，删/改 = 自定义）
 std::string default_custom_yaml(Script script)
 {
+  (void)script;   // 简繁由显示层强制（ime_script），本文件不再编码简繁开关
   std::string s;
   s += "# cardterm 生成的 rime 用户配置（luna_pinyin.custom.yaml）。\n";
-  s += "# 由 config.ini [ime] 的 simplified_traditional 首次写入；\n";
-  s += "# 此后本文件归用户：直接改下面的值，重启 cardterm 生效（删本文件 = 恢复默认）。\n";
-  s += "# 简繁（switches/@2/reset）：1=启用字形转换，0=不转换（简繁字形都出候选）；\n";
-  s += "#   仅简体 = 1 + 默认 t2s.json；仅繁体 = 1 + 下一行的 s2t.json。\n";
+  s += "# 此后本文件归用户：可在此加 rime 高级补丁，重启 cardterm 生效\n";
+  s += "# （删本文件 = 恢复默认）。\n";
+  s += "# 简繁字形由 config.ini [ime] 的 simplified_traditional 在 cardterm\n";
+  s += "# 显示层强制（每次启动生效），本文件的开关不影响候选字形。\n";
   s += "patch:\n";
-  if (script == Script::Traditional) {
-    s += "  switches/@2/reset: 1\n";
-    s += "  simplifier/opencc_config: s2t.json\n";
-  } else {
-    s += "  switches/@2/reset: ";
-    s += (script == Script::Simplified) ? "1" : "0";
-    s += "\n";
-  }
+  s += "  switches/@2/reset: 0\n";
   return s;
 }
 
@@ -229,16 +229,17 @@ uint64_t now_ms()
 }
 
 void refresh();          // 前置声明
-void take_commit(std::string* out);
+void take_commit(const std::string& py, std::string* out);
 
 // ── rime 键处理 + 上屏收割 ────────────────────────────────────────
 // 返回 rime 是否消费该键（未消费时调用方放行给程序）。
 bool rime_key(int keysym, int mask, std::string* commit)
 {
   if (s_sess == 0 || s_api == nullptr) return false;
+  const std::string py = s_preedit;   // 上屏规范化用读音 = 键入时的拼音
   const Bool handled = s_api->process_key(s_sess, keysym, mask);
   refresh();
-  take_commit(commit);
+  take_commit(py, commit);
   return handled != 0;
 }
 
@@ -246,9 +247,10 @@ bool rime_key(int keysym, int mask, std::string* commit)
 void select_at(int idx, std::string* commit)
 {
   if (s_sess == 0 || idx < 0 || idx >= (int)s_cands.size()) return;
-  s_api->select_candidate(s_sess, (size_t)idx);
+  const std::string py = s_preedit;
+  s_api->select_candidate(s_sess, (size_t)s_cand_map[idx]);
   refresh();
-  take_commit(commit);
+  take_commit(py, commit);
 }
 
 // ── 页内高亮移动（候选框/符号框共用双列网格语义）──────────────────
@@ -326,6 +328,7 @@ void symbol_open()
   s_sym_sel = 0;
   s_preedit.clear();
   s_cands.clear();
+  s_cand_map.clear();
   s_composing = false;
 }
 
@@ -395,21 +398,29 @@ void refresh()
   RimeCandidateListIterator it;
   memset(&it, 0, sizeof it);
   const int cap = cand_cap(s_preedit);
+  std::vector<std::string> raw;
   if (s_api->candidate_list_begin(s_sess, &it)) {
     do {
-      if (it.candidate.text != nullptr) s_cands.push_back(it.candidate.text);
-    } while ((int)s_cands.size() < cap && s_api->candidate_list_next(&it));
+      if (it.candidate.text != nullptr) raw.push_back(it.candidate.text);
+    } while ((int)raw.size() < cap && s_api->candidate_list_next(&it));
     s_api->candidate_list_end(&it);
   }
+  // 简繁显示层：逐字规范化 + 去重/隐藏（s_cand_map 显示序 → rime 绝对序）
+  ime::script_filter(s_pref_script, s_preedit, raw, &s_cand_map, &s_cands);
   s_composing = !s_preedit.empty();
 }
 
-void take_commit(std::string* out)
+void take_commit(const std::string& py, std::string* out)
 {
   RimeCommit c;
   RIME_STRUCT_INIT(RimeCommit, c);
   if (s_api->get_commit(s_sess, &c)) {
-    if (c.text != nullptr) *out = c.text;
+    if (c.text != nullptr) {
+      std::string y;
+      // 所见即所得：上屏文本与显示走同一规范化（含读音门控）。
+      // 失败极罕见（显示层已过滤）；兜底原样，绝不吞用户输入。
+      *out = (ime::script_norm(s_pref_script, py, c.text, &y)) ? y : c.text;
+    }
     s_api->free_commit(&c);
   }
 }
@@ -509,6 +520,11 @@ bool engine_load()
       dlclose(s_dl); s_dl = nullptr; s_api = nullptr; return false;
     }
   }
+  // ⑤ 关闭 rime 自身 simplification 字形转换：简繁由显示层（ime_script）按
+  //    config 强制。否则 rime 单字级 t2s 会把 乾[qian] 毁成 干（张乾→张干）。
+  //    custom.yaml 的开关也不再影响显示（config 唯一权威）。
+  if (s_api->set_option != nullptr) s_api->set_option(s_sess, "simplification", 0);
+
   // 退出守卫：librime 的 Service 静态析构在 exit() 清理会话/引擎时崩溃
   // （rime::Poet::~Poet SIGSEGV，Debian librime.so.1 实测），且会压住更早
   // 注册的 atexit(hw::release) 造成显示/键盘不还原。本处理器注册在引擎
@@ -590,6 +606,7 @@ void cancel()
   s_symbol = false;
   s_preedit.clear();
   s_cands.clear();
+  s_cand_map.clear();
   s_composing = false;
   s_page = 0;
   s_sel = 0;
@@ -625,9 +642,9 @@ bool handle_key(const std::string& name, const kbd::KeyEvent& kev, std::string* 
       }
       return true;
     }
-    // 句号与逗号语义对齐（rime 把 "." 当音节分隔符会原样出 "shijie."）：
-    // 先上屏高亮词（0 候选则原样上屏字母），再交 rime 出全角句号。
-    if (name == "." && !ct && !al) {
+    // 句号与逗号语义对齐（rime 把 "." "," 当音节分隔符会原样出 "shijie."/"ni,hao"）：
+    // 先上屏高亮词（0 候选则原样上屏字母），再交 rime 出全角句号/逗号。
+    if ((name == "." || name == ",") && !ct && !al) {
       if (s_cands.empty()) {
         if (commit != nullptr) *commit = s_preedit;
         cancel();
@@ -635,7 +652,7 @@ bool handle_key(const std::string& name, const kbd::KeyEvent& kev, std::string* 
         select_at(s_page * kPerPage + s_sel, commit);
       }
       std::string extra;
-      rime_key('.', sh ? 1 : 0, &extra);
+      rime_key((unsigned char)name[0], sh ? 1 : 0, &extra);
       if (commit != nullptr) *commit += extra;
       return true;
     }

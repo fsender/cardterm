@@ -504,6 +504,12 @@ struct State {
   uint32_t s_kkp_flags = 0;            // kitty 键盘协议增强标志
   uint32_t s_kkp_stack[8] = {};
   int      s_kkp_sp = 0;
+  bool     s_paste = false;            // bracketed paste（CSI ? 2004 h）：粘贴注入包裹 200~/201~
+  bool     s_sync = false;             // 同步输出（CSI ? 2026 h）：挂起上屏，解除时一次合帧
+  bool     s_dim = false;              // SGR 2 暗淡（写格时烘焙半亮色）
+  bool     s_ul = false;               // SGR 4 下划线（仅状态跟踪，按产品决策不画线）
+  bool     s_save_dim = false;         // DECSC 保存态（dim/ul 随属性保存恢复）
+  bool     s_save_ul = false;
 };
 
 // 三宽度 Grid 访问器（Row<COLS> 除字符数组长度外完全一致，统一走 RowB 接口）
@@ -831,7 +837,17 @@ uint32_t cur_fg()
   if (T->s_bold && T->s_fg_idx >= 0 && T->s_fg_idx < 8) return mk_pal(T->s_fg_idx + 8);
   return T->s_fg;
 }
-uint32_t cell_fg()     { return T->s_rev ? (T->s_bg_def ? T->s_def_bg : T->s_bg) : cur_fg(); }
+static uint32_t resolve_col(State* s, uint32_t w, bool fg_channel);   // 前置（dim 烘焙用）
+// SGR 2 暗淡：写格时把前景解析为 RGB 并烘焙半亮。颜色字无空闲位存 dim 标志
+// （RLE run_color 仅保留 bit31+低 24 位），故只能在写格时定值；代价是暗淡格
+// 不再参与 OSC 4 追溯改色（暗淡文本以弱化提示类为主，可接受）。
+static uint32_t dim_word(uint32_t w)
+{
+  if (!T->s_dim || is_trans_bg(w)) return w;
+  const uint32_t c = resolve_col(T, w, true) & 0xFFFFFFu;
+  return mk_col((int)((c >> 16) & 0xff) / 2, (int)((c >> 8) & 0xff) / 2, (int)(c & 0xff) / 2, false);
+}
+uint32_t cell_fg()     { return dim_word(T->s_rev ? (T->s_bg_def ? T->s_def_bg : T->s_bg) : cur_fg()); }
 uint32_t cell_bg()     { return T->s_rev ? cur_fg() : (T->s_bg_def ? mk_col(0, 0, 0, true) : T->s_bg); }
 
 // 单元属性取值：反显（SGR 7）在写格子时交换 fg/bg，逻辑色不被污染，
@@ -983,6 +999,7 @@ static void save_state_default(State* s)
   s->s_save_fg = s->s_def_fg; s->s_save_bg = s->s_def_bg;
   s->s_save_bgdef = true; s->s_save_fgidx = 7;
   s->s_save_bold = false; s->s_save_rev = false; s->s_save_wrp = false;
+  s->s_save_dim = false; s->s_save_ul = false;
 }
 
 void clear_region(int y0, int x0, int y1, int x1)   // 半开区间（屏缓冲坐标）
@@ -1221,6 +1238,7 @@ static void blink_track()
 // 图层规范（低 → 高）：终端内容 → toast → 拼音输入框 → 全屏提示框。
 void present_now()
 {
+  if (T != nullptr && T->s_sync) return;   // 同步输出 (?2026)：挂起期间一律不上屏
   blink_track();
   present_core();
   toast_paint();                          // toast：位于拼音输入框之下
@@ -1607,6 +1625,7 @@ static void toast_expire_check()
 void maybe_present()
 {
   if (s_quiet) return;               // 静默解析：不画（防后台窗口上屏）
+  if (T->s_sync) return;             // 同步输出 (?2026)：攒帧，解除时一次合帧
   if (T->s_dirty == 0) return;
   if (now_ms_() - T->s_last_present >= kPresentMs) present_now();
 }
@@ -1701,11 +1720,14 @@ void sgr(const int* p, const char* sep, int n)
   auto val = [](int t) { return t < 0 ? 0 : t; };   // 空参数按 0 处理（扩展色的空 colorspace 例外）
   for (int i = 0; i < n; i++) {
     int v = val(p[i]);
-    if (v == 0)      { T->s_fg_idx = 7; T->s_fg = T->s_def_fg; T->s_bold = false; T->s_bg_def = true; T->s_rev = false; }  // 复位
+    if (v == 0)      { T->s_fg_idx = 7; T->s_fg = T->s_def_fg; T->s_bold = false; T->s_bg_def = true; T->s_rev = false; T->s_dim = false; T->s_ul = false; }  // 复位
     else if (v == 1) T->s_bold = true;                           // 粗体 → 亮色（fbterm 语义）
-    else if (v == 22) T->s_bold = false;
-    else if (v == 3 || v == 23 || v == 4 || v == 24) {
-      /* 斜体/下划线：不支持，按默认字体渲染 */                 }
+    else if (v == 2)  T->s_dim = true;                           // 暗淡：写格时烘焙半亮色（SGR 2）
+    else if (v == 22) { T->s_bold = false; T->s_dim = false; }   // 粗体/暗淡一并关（SGR 22）
+    else if (v == 4)  T->s_ul = true;                            // 下划线：仅状态跟踪（产品决策不画线）
+    else if (v == 24) T->s_ul = false;
+    else if (v == 3 || v == 23) {
+      /* 斜体：不支持，按默认字体渲染 */                 }
     else if (v == 7)  T->s_rev = true;                       // 反显开（幂等）
     else if (v == 27) T->s_rev = false;                      // 反显关
     else if (v >= 30 && v <= 37) { ensure_pal(T); T->s_fg_idx = v - 30; T->s_fg = mk_pal(T->s_fg_idx); }
@@ -1777,6 +1799,8 @@ static void term_decstr()
   T->s_fg = T->s_def_fg;
   T->s_bold = false;
   T->s_rev = false;
+  T->s_dim = false;
+  T->s_ul = false;
   T->s_bg_def = true;
   T->s_top = 0;
   T->s_bot = kRows - 1;
@@ -1787,6 +1811,7 @@ static void term_decstr()
   T->s_wrap_pending = false;
   T->s_esc_delim = 0;
   T->s_kkp_flags = 0; T->s_kkp_sp = 0;      // kitty 键盘协议状态一并复位（L6）
+  T->s_paste = false; T->s_sync = false;    // ?2004/?2026 一并复位（安全阀：防残留同步输出冻屏）
   mark_row(T->s_row);                 // 光标形状/颜色变了：该行整行重合成（内容本身不变）
 }
 
@@ -1805,15 +1830,33 @@ void csi_exec(const char* body, int len, char fin)
   }
   int  p[32]; char sep[32]; int n = 0, cur = 0;
   bool has = false;
+  char priv = 0;                                   // 私有前缀（? > = <；ECMA-48 只允许打头）
   for (int i = 0; i < len; i++) {
     char ch = body[i];
     if (ch == ';' || ch == ':') {
       if (n < 32) { p[n] = has ? cur : -1; sep[n] = ch; n++; }
       cur = 0; has = false;
     } else if (ch >= '0' && ch <= '9') { if (cur < 1000000) cur = cur * 10 + (ch - '0'); has = true; }  // 钳位防溢出
+    else if (ch >= 0x3C && ch <= 0x3F && priv == 0) priv = ch;       // ? > = < 私有前缀
   }
   if (len > 0 && (has || body[len - 1] == ';' || body[len - 1] == ':')) {
     if (n < 32) { p[n] = has ? cur : -1; sep[n] = 0; n++; }
+  }
+
+  // 私有前缀守卫（? > = <）：私有形态不是对应的 ANSI 语义，不能丢掉前缀按参数执行。
+  //   SGR('m')：xterm 的 CSI > Ps;Ps m 是 modifyOtherKeys，曾被误当 SGR 4;1（下划线+粗体，
+  //   fish 每个提示符都发）；
+  //   移动/擦除/编辑/定位/DECSTBM/CBT/DECSC 等纯参数终符：未知私有形态直接忽略；
+  //   ED/EL('J'/'K') 的 '?' 形态 = DECSED/DECSEL：无受保护单元，与 ED/EL 等价（DA1 位 6），保留；
+  //   'h'/'l'/'u'/'c'/'q'/'n'/'p' 分支各自按 body[0] 处理私有前缀，此处不动。
+  if (priv != 0 && !((fin == 'J' || fin == 'K') && priv == '?')) {
+    switch (fin) {
+      case 'm': case 'A': case 'B': case 'C': case 'D': case 'H': case 'f':
+      case 'd': case 'G': case 'X': case '@': case 'P': case 'L': case 'M':
+      case 'r': case 'Z': case 's':
+        return;
+      default: break;
+    }
   }
 
   switch (fin) {
@@ -1836,7 +1879,13 @@ void csi_exec(const char* body, int len, char fin)
     case 'J':                                        // ED：0=光标后 1=光标以上 2=整屏 3=清回滚
       follow_output();
       T->s_wrap_pending = false;                       // STD-070：擦除类取消延迟环绕
-      if (n == 0 || p[0] == 0)           clear_region(T->s_row, T->s_col, kRows, kCols);
+      if (n == 0 || p[0] == 0) {
+        // ED0 光标→屏尾：光标行只清光标列到行尾；以下各行必须整行清（x0=0）。
+        // 曾用 clear_region(row, col, kRows, kCols) 一把梭——下方各行被从 col 起
+        // 清，行首段残留（fish 补全菜单退格后残影 bug 的根因）。
+        clear_region(T->s_row, T->s_col, T->s_row + 1, kCols);
+        if (T->s_row + 1 < kRows) clear_region(T->s_row + 1, 0, kRows, kCols);
+      }
       else if (p[0] == 1) {
         clear_region(0, 0, T->s_row, kCols);
         clear_region(T->s_row, 0, T->s_row + 1, T->s_col + 1);
@@ -1869,7 +1918,7 @@ void csi_exec(const char* body, int len, char fin)
     case 's': T->s_save_row = T->s_row; T->s_save_col = T->s_col;
               T->s_save_fg = T->s_fg; T->s_save_bg = T->s_bg; T->s_save_bgdef = T->s_bg_def;
               T->s_save_fgidx = T->s_fg_idx; T->s_save_bold = T->s_bold; T->s_save_rev = T->s_rev;
-              T->s_save_wrp = T->s_wrap_pending; break;
+              T->s_save_wrp = T->s_wrap_pending; T->s_save_dim = T->s_dim; T->s_save_ul = T->s_ul; break;
     case 'u':
       if (len > 0 && (body[0] == '=' || body[0] == '>' || body[0] == '<' || body[0] == '?')) {
         // kitty 键盘协议控制序列（foot 语义）：
@@ -1904,6 +1953,7 @@ void csi_exec(const char* body, int len, char fin)
       T->s_fg = T->s_save_fg; T->s_bg = T->s_save_bg; T->s_bg_def = T->s_save_bgdef;
       T->s_fg_idx = T->s_save_fgidx; T->s_bold = T->s_save_bold; T->s_rev = T->s_save_rev;
       T->s_wrap_pending = T->s_save_wrp;
+      T->s_dim = T->s_save_dim; T->s_ul = T->s_save_ul;
       T->s_row = T->s_row < 0 ? 0 : (T->s_row >= kRows ? kRows - 1 : T->s_row);
       T->s_col = T->s_col < 0 ? 0 : (T->s_col >= kCols ? kCols - 1 : T->s_col);
       break;
@@ -2021,7 +2071,18 @@ void csi_exec(const char* body, int len, char fin)
       break;
     }
     case 'q': {                                      // DECSCUSR：光标形状
-      if (len > 0 && body[0] == '>') break;            // CSI > Ps q = XTVERSION 探测：不改光标形状
+      if (len > 0 && body[0] == '>') {
+        // XTVERSION（CSI > q）：应答 DCS >| <名称>/<版本> ST（xterm ctlseqs 格式）。
+        // 版本与 DA2 的 da2_pv() 同源；CARDTERM_VERSION 缺失时维持 0.7.1 口径。
+#ifdef CARDTERM_VERSION
+        const char* ver = CARDTERM_VERSION;
+#else
+        const char* ver = "0.7.1";
+#endif
+        std::string b = std::string("\033P>| cardterm/") + ver + "\033\\";
+        reply(b.data(), b.size());
+        break;                                       // 不改光标形状
+      }
       int st = (n > 0 && p[0] >= 0) ? p[0] : 1;
       if (st > 6) st = 1;
       T->s_cur_style = st;
@@ -2102,10 +2163,12 @@ void csi_exec(const char* body, int len, char fin)
         if (priv) {
           if      (ps == 1)   state = T->s_app_cursor ? 1 : 2;
           else if (ps == 7)   state = T->s_autowrap ? 1 : 2;
+          else if (ps == 12)  state = T->s_cursor_blink ? 1 : 2;
           else if (ps == 25)  state = T->s_cursor_vis ? 1 : 2;
           else if (ps == 47 || ps == 1047 || ps == 1049) state = T->s_alt_active ? 1 : 2;
-          else if (ps == 2004 || ps == 2026 || ps == 1000 || ps == 1002 ||
-                   ps == 1003 || ps == 1006) state = 2;
+          else if (ps == 2004) state = T->s_paste ? 1 : 2;    // bracketed paste：如实报真实状态
+          else if (ps == 2026) state = T->s_sync ? 1 : 2;     // 同步输出：如实报真实状态
+          else if (ps == 1000 || ps == 1002 || ps == 1003 || ps == 1006) state = 2;
         } else if (ps == 4) state = T->s_insert_mode ? 1 : 2;
         char b[32];
         int m2 = snprintf(b, sizeof b, priv ? "\033[?%d;%d$y" : "\033[%d;%d$y", ps, state);
@@ -2123,6 +2186,11 @@ void csi_exec(const char* body, int len, char fin)
             T->s_autowrap = on;
           } else if (p[i] == 1) {                    // DECCKM：应用光标键模式
             T->s_app_cursor = on;                       // （应用置位后箭头发 SS3 序列）
+          } else if (p[i] == 2004) {                 // bracketed paste：粘贴注入包裹 200~/201~
+            T->s_paste = on;
+          } else if (p[i] == 2026) {                 // 同步输出（Synchronized Updates）：
+            T->s_sync = on;                            // 挂起上屏攒一帧，解除时一次合帧
+            if (!on && !s_quiet) present();
           } else if (p[i] == 1049 || p[i] == 1047 || p[i] == 47) {  // 备用屏
             if (on && !T->s_alt_active) {
               for (int y = 0; y < kRows; y++) {
@@ -2208,6 +2276,9 @@ void ov_end() { ov_end_i(); }
 
 // 立即上屏（公开 API，见 terminal.h）：输出暂停/交互操作时调用
 void present() { present_now(); }
+
+// bracketed paste（CSI ?2004）当前状态（公开 API）：session 粘贴注入按此决定是否包裹 200~/201~
+bool paste_mode() { return T != nullptr && T->s_paste; }
 
 // ── toast 叠加层公开 API（实现见上：toast_show / toast_paint / toast_clear_region）──
 // 显示一条 toast：立即上屏并开始计时，到期由 tick() 恢复下方内容。
@@ -3608,6 +3679,12 @@ void cursor_reblink()                               // 光标回到亮块相并�
 void tick()                                         // 光标闪烁节拍（UI 循环调用）
 {
   if (T == nullptr) return;                       // 防御：状态已释放（无窗口）时无节拍可走
+  // 同步输出 (?2026) 看门狗：应用崩溃/被杀可能不再发解除序列，屏幕将冻结在旧帧；
+  // 正常用法（整屏重绘包一帧）挂起时长以毫秒计，2s 上限只拦"永不解除"的残留。
+  if (T->s_sync && now_ms_() - T->s_last_present > 2000) {
+    T->s_sync = false;
+    if (!s_quiet) present_now();
+  }
   toast_expire_check();                           // toast 到期：恢复被覆盖区域（行重画 + 光标）
   blink_track();                                  // 位置/显隐变化 → 立即复位闪烁（防相位残留）
   if (!T->s_cursor_blink) {                        // 常亮形状：保证显示
@@ -3858,6 +3935,7 @@ static void term_ris()
   T->s_g0 = 0; T->s_g1 = 0; T->s_so = false; T->s_wrap_pending = false;
   T->s_esc_delim = 0;
   T->s_kkp_flags = 0; T->s_kkp_sp = 0;      // kitty 键盘协议状态一并复位（L6）
+  T->s_paste = false; T->s_sync = false;    // ?2004/?2026 一并复位（安全阀：防残留同步输出冻屏）
   T->s_saved_row = 0; T->s_saved_col = 0;   // 备用屏存档位置
   tabs_reset();
   mark_all();                          // 整屏重画：旧光标被覆盖，present 按新颜色重画
@@ -3879,12 +3957,14 @@ static void esc_char(char ch)
                         T->s_save_fg = T->s_fg; T->s_save_bg = T->s_bg; T->s_save_bgdef = T->s_bg_def;
                         T->s_save_fgidx = T->s_fg_idx; T->s_save_bold = T->s_bold;
                         T->s_save_rev = T->s_rev; T->s_save_wrp = T->s_wrap_pending;
+                        T->s_save_dim = T->s_dim; T->s_save_ul = T->s_ul;
                         T->s_st = St::Normal; }
   else if (ch == '8') { follow_output();
                         T->s_row = T->s_save_row; T->s_col = T->s_save_col;
                         T->s_fg = T->s_save_fg; T->s_bg = T->s_save_bg; T->s_bg_def = T->s_save_bgdef;
                         T->s_fg_idx = T->s_save_fgidx; T->s_bold = T->s_save_bold;
                         T->s_rev = T->s_save_rev; T->s_wrap_pending = T->s_save_wrp;  // STD-070: 随 DECSC 恢复
+                        T->s_dim = T->s_save_dim; T->s_ul = T->s_save_ul;
                         T->s_row = T->s_row < 0 ? 0 : (T->s_row >= kRows ? kRows - 1 : T->s_row);
                         T->s_col = T->s_col < 0 ? 0 : (T->s_col >= kCols ? kCols - 1 : T->s_col);
                         T->s_st = St::Normal; }
@@ -3911,10 +3991,11 @@ void write(const char* s, size_t len)
     char ch = s[i];
     switch (T->s_st) {
       case St::Normal: {
-        if (ch == 0x1b) { T->s_st = St::Esc; T->s_csi_len = 0; }
+        if (ch == 0x1b) { T->s_st = St::Esc; T->s_csi_len = 0; T->s_u8_need = 0; }   // ESC：新序列起点，未完 UTF-8 一并作废
         else {
           const unsigned char b = (unsigned char)ch;
-          if (b < 0x80) { T->s_u8_need = 0; put_raw(ch); }
+          if (b == 0x18 || b == 0x1a) { /* CAN/SUB：地面态忽略（VT 解析器标准语义） */ }
+          else if (b < 0x80) { T->s_u8_need = 0; put_raw(ch); }
           else if (T->s_u8_need == 0) {
             if      ((b & 0xE0) == 0xC0) { T->s_u8_cp = b & 0x1F; T->s_u8_need = 1; }
             else if ((b & 0xF0) == 0xE0) { T->s_u8_cp = b & 0x0F; T->s_u8_need = 2; }
@@ -3934,12 +4015,16 @@ void write(const char* s, size_t len)
         esc_char(ch);                        // 公共 Esc 分发（见 esc_char：含 ESC ESC 自转移）
         break;
       case St::EscMid:
+        if (ch == 0x1b) { T->s_esc_delim = 0; T->s_st = St::Esc; break; }            // ESC 中止设计序列并重启
+        if (ch == 0x18 || ch == 0x1a) { T->s_esc_delim = 0; T->s_st = St::Normal; break; }  // CAN/SUB 中止
         if (T->s_esc_delim == 1) T->s_g0 = (ch == '0') ? 1 : 0;   // ESC ( 0 / ESC ( B
         else if (T->s_esc_delim == 2) T->s_g1 = (ch == '0') ? 1 : 0;
         T->s_esc_delim = 0;
         T->s_st = St::Normal;
         break;
       case St::Csi:
+        if (ch == 0x1b) { T->s_st = St::Esc; T->s_csi_len = 0; break; }              // ESC 中止残缺 CSI，重启新序列
+        if (ch == 0x18 || ch == 0x1a) { T->s_st = St::Normal; T->s_csi_len = 0; break; }  // CAN/SUB 中止
         if (ch >= 0x40 && ch <= 0x7e) {                       // 终结符
           if (T->s_csi_len >= 0) csi_exec(T->s_csi, T->s_csi_len, ch);
           T->s_st = St::Normal;                               // 溢出序列(-1)：丢弃但正确终结
@@ -3952,6 +4037,7 @@ void write(const char* s, size_t len)
       case St::Osc: {                                // ESC ] … BEL 或 ST 结束（收集载荷）
         if (ch == 0x07) { if (T->s_osc_len >= 0) osc_dispatch(T); T->s_st = St::Normal; }
         else if (ch == 0x1b) T->s_st = St::OscEsc;
+        else if (ch == 0x18 || ch == 0x1a) { T->s_osc_len = 0; T->s_st = St::Normal; }  // CAN/SUB 中止 OSC
         else if (T->s_osc_len >= 0 && T->s_osc_len < (int)sizeof(T->s_osc) - 1) T->s_osc[T->s_osc_len++] = (char)ch;
         else T->s_osc_len = -1;                        // 超长 → 丢弃载荷直至终结符（ST/BEL 收尾；
                                                        //   遇 ESC 立即中止，见 OscEsc 分支）
@@ -3959,6 +4045,7 @@ void write(const char* s, size_t len)
       }
       case St::OscEsc:
         if (ch == '\\') { if (T->s_osc_len >= 0) osc_dispatch(T); T->s_st = St::Normal; }
+        else if (ch == 0x18 || ch == 0x1a) { T->s_osc_len = 0; T->s_st = St::Normal; }   // CAN/SUB 中止
         else {
           // xterm 语义（OSC 重入吞流修复）：OSC 中的 ESC = 中止当前 OSC（不 dispatch、
           // 不再把后续字节吞进载荷），ESC 之后的字符当作新转义序列的开始，重放进
@@ -3971,9 +4058,18 @@ void write(const char* s, size_t len)
         break;
       case St::Skip:                                 // ESC P/^/ _ … ST 结束
         if (ch == 0x1b) T->s_st = St::SkipEsc;
+        else if (ch == 0x18 || ch == 0x1a) T->s_st = St::Normal;   // CAN/SUB 中止 DCS/PM/APC
         break;
       case St::SkipEsc:
-        T->s_st = (ch == '\\') ? St::Normal : St::Skip;
+        if (ch == '\\') T->s_st = St::Normal;
+        else if (ch == 0x18 || ch == 0x1a) T->s_st = St::Normal;
+        else {
+          // xterm 语义（与 OscEsc 同款）：ESC 中止未闭合的 DCS/PM/APC（不再吞到 ST），
+          // ESC 之后的字符当作新转义序列开始重放——终结"DCS 无 ST 吞屏"故障。
+          T->s_csi_len = 0;
+          T->s_st = St::Esc;
+          esc_char(ch);
+        }
         break;
     }
   }
@@ -3983,6 +4079,53 @@ void write(const char* s, size_t len)
 void write(const char* s)
 {
   if (s != nullptr) write(s, strlen(s));
+}
+
+// 剪贴板内容（OSC 52 内存值，必要时从盘回读一次）：Fn+V 粘贴数据源（公开 API）
+std::string clipboard_text()
+{
+  clip_load_once();
+  return std::string(s_clip.begin(), s_clip.end());
+}
+
+// 导出当前窗口全部缓冲区（滚动区 + 活动屏）为纯文本（公开 API，Fn+J 用）。
+// 语义（产品定稿）：一个缓冲行 = 一条文本行（保留视觉折行，行长 ≤ kCols）；
+// 行内空格全部保留、行尾空格裁剪；空行导出为空行；CR 重绘行取缓冲最终内容；
+// 纯文本、不做对齐。宽字右半（kChTofuR 延续格）跳过；字体未覆盖的豆腐块
+// 原码点已丢失，以 U+FFFD 占位。行序 = 顶部（最旧历史）→ 底部（当前屏）。
+std::string buffer_dump()
+{
+  std::string out;
+  const int hist = hist_size(T);
+  const int total = hist + kRows;
+  out.reserve((size_t)total * (kCols * 3 + 1));
+  for (int j = 0; j < total; j++) {
+    const uint16_t* chp = (j < hist) ? hist_row(T, j).ch : buf_row(T, j - hist).ch;
+    int last = 0;                                  // 行尾空格裁剪：最后一个内容格的下标+1
+    for (int x = kCols - 1; x >= 0; x--) {
+      const uint16_t c = chp[x];
+      if (c == kChTofuR || c == ' ' || c == 0) continue;
+      last = x + 1;
+      break;
+    }
+    for (int x = 0; x < last; x++) {
+      uint16_t c = chp[x];
+      if (c == kChTofuR) continue;                 // 宽字右半：并入左半输出
+      if (c == 0) c = ' ';
+      if (c == kChTofu || c == kChTofuL) c = 0xFFFD;   // 豆腐块占位
+      if (c < 0x80) out += (char)c;
+      else if (c < 0x800) {
+        out += (char)(0xC0 | (c >> 6));
+        out += (char)(0x80 | (c & 0x3F));
+      } else {
+        out += (char)(0xE0 | (c >> 12));
+        out += (char)(0x80 | ((c >> 6) & 0x3F));
+        out += (char)(0x80 | (c & 0x3F));
+      }
+    }
+    out += '\n';
+  }
+  return out;
 }
 
 }  // namespace term

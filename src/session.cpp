@@ -85,6 +85,8 @@ struct Win {
   std::string line;                 // 启动器输入行
   OutQueue out_key;                 // 出站：按键流（保序）
   OutQueue out_reply;               // 出站：终端应答流（可丢）
+  std::string paste;                // Fn+V 粘贴待发缓冲（pump_out 分片限速排空）
+  size_t paste_off = 0;             // 粘贴缓冲已写出偏移
   pid_t fg_pgrp = 0;                // 上次观测到的 PTY 前台进程组（回到 shell = TUI 退出 → 复位光标呈现）
   bool  cursor_reset_pending = false;  // 后台窗口待复位（切到前台时再做，避免污染当前屏）
   bool  adopted = false;            // 重附着接管的会话：child 非亲生（waitpid 不可用，
@@ -506,6 +508,58 @@ cfg::Config g_conf;
 std::string g_prompt_cmd = "bash";               // 启动器提示行：launch 第一个词（默认 bash）
 std::vector<std::string> g_default_cmd{"bash"};  // launch 分词（提示行显示用；空回车不执行程序）
 
+// ── tmux 后端（[general] backend=tmux）──────────────────────────────
+// 每个窗口槽位 ↔ 一个 tmux 会话 cardterm_PTY_NN（`tmux -L cardterm` 专用 socket，
+// 设计实测见 docs/tmux-backend-prep.md）。spawn 时 argv 包成
+// `tmux -L cardterm -f <conf> new -A -s cardterm_PTY_NN <cmd>`：new -A 幂等
+// create-or-attach——会话存在即重附着（attach 全屏重绘走现有解析路径，TUI 无损
+// 恢复），不存在才新建并运行 cmd。cardterm 退出/崩溃只带走 client，会话与
+// server 存活（destroy-unattached off）。
+static std::string tmux_conf_path()
+{
+  const char* h = getenv("HOME");
+  return std::string(h ? h : "") + "/.config/cardterm/tmux.conf";
+}
+// tmux 服务端配置随用随生成（-f 显式指定，不依赖用户 ~/.tmux.conf）。
+// 注意：tmux server 只在启动时读一次 -f；若 server 已被 bgtask 剥离流程拉起，
+// 本文件的 -f 不再生效（历史限制，见 tmux-backend-prep.md）。
+static void tmux_conf_ensure()
+{
+  const std::string p = tmux_conf_path();
+  if (access(p.c_str(), R_OK) == 0) return;
+  const std::string dir = p.substr(0, p.rfind('/'));
+  mkdir(dir.c_str(), 0755);
+  FILE* f = fopen(p.c_str(), "w");
+  if (f == nullptr) return;
+  fputs("# cardterm tmux backend config (auto-generated; used via `tmux -L cardterm -f`)\n"
+        "set -g status off                 # 320x170: do not waste a row\n"
+        "set -g history-limit 500          # ~0.1MB per session (6MB memory budget)\n"
+        "set -g destroy-unattached off     # keep sessions after detach (explicit)\n"
+        "set -g exit-unattached off\n"
+        "set -g mouse off                  # no pointer on this device\n"
+        "set -g assume-paste-time 1\n", f);
+  fclose(f);
+}
+static std::string sh_quote(const std::string& s)   // 单引号包裹（tmux 经默认 shell 执行命令串）
+{
+  std::string r = "'";
+  for (char c : s) { if (c == '\'') r += "'\\''"; else r += c; }
+  r += "'";
+  return r;
+}
+// 后端=tmux 时把启动 argv 包成 tmux create-or-attach；shell 后端原样返回。
+// slot1 = 1 基窗口号（= 会话名 cardterm_PTY_NN 的 NN）。
+static std::vector<std::string> session_argv(const std::vector<std::string>& av, int slot1)
+{
+  if (g_conf.backend != "tmux" || av.empty() || slot1 < 1) return av;
+  tmux_conf_ensure();
+  std::string cmd;
+  for (size_t i = 0; i < av.size(); i++) { if (i) cmd += ' '; cmd += sh_quote(av[i]); }
+  char nm[32];
+  snprintf(nm, sizeof nm, "cardterm_PTY_%02d", slot1);
+  return {"tmux", "-L", "cardterm", "-f", tmux_conf_path(), "new", "-A", "-s", nm, cmd};
+}
+
 // 按空白切分命令行（与 ui.cpp 对 [general] launch 的解析一致）
 std::vector<std::string> split_words(const std::string& s)
 {
@@ -838,7 +892,7 @@ void launcher_show(int n, bool show_banner = true)   // 初始界面（重建状
   w.ts = term::state_new(win_opt(w));
   if (w.ts == nullptr) { return; }
   w.open = false; w.eof = false; w.master = -1;
-  w.out_key.clear(); w.out_reply.clear();   // 启动器无 PTY：出站队列必须为空
+  w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;   // 启动器无 PTY：出站队列必须为空
   w.launcher = true; w.line.clear();
   w.fg_pgrp = 0;
   use_win(n);
@@ -957,7 +1011,7 @@ void launcher_enter(Win& w)
 
   int master = -1;
   bool ef = false;
-  pid_t pid = spawn(av, &master, &ef);
+  pid_t pid = spawn(session_argv(av, g_cur + 1), &master, &ef);
   if (pid < 0) {
     const int bad = g_cur + 1;
     close_current();
@@ -1104,11 +1158,11 @@ bool pump_all()
         continue;
       }
       if (n == 0) {                              // slave 全关：出站队列不再有意义，清空释放
-        w.eof = true; w.out_key.clear(); w.out_reply.clear(); break;
+        w.eof = true; w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0; break;
       }
       if (errno == EINTR) continue;
       if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-      w.eof = true; w.out_key.clear(); w.out_reply.clear(); break;
+      w.eof = true; w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0; break;
     }
   }
   term::set_quiet(false);
@@ -1142,6 +1196,20 @@ void pump_out()
   // 有积压但本轮一个字节都没写出 = 内核输入缓冲满（子进程不读）：
   // 主循环据 g_out_progress 放慢 poll，避免空转烧 CPU。
   if (budget == 0) pending = true;   // 预算用尽（字节或时间）：可能还有没轮到的窗口
+  // 粘贴缓冲（Fn+V）：与出站队列共享轮预算，分片限速排空——大粘贴不淹没 PTY 输入缓冲
+  for (int i = 0; i < g_win_count && budget > 0; i++) {
+    Win& w = g_wins[i];
+    if (!w.open || w.master < 0 || w.paste_off >= w.paste.size()) continue;
+    const size_t want = (budget < w.paste.size() - w.paste_off) ? budget : w.paste.size() - w.paste_off;
+    ssize_t ww = out_write_some(w.master, w.paste.data() + w.paste_off, want);
+    if (ww < 0) { w.paste.clear(); w.paste_off = 0; continue; }   // EIO：窗口即将收尾
+    w.paste_off += (size_t)ww;
+    budget = (budget > (size_t)ww) ? budget - (size_t)ww : 0;
+    if (ww > 0) progress = true;
+    if (w.paste_off < w.paste.size()) pending = true;
+    else { w.paste.clear(); w.paste_off = 0; }
+    if (now_ms() > deadline) break;
+  }
   g_out_pending = pending;
   g_out_progress = progress;
 }
@@ -1226,7 +1294,7 @@ void close_current()                // FN+Q：关闭当前终端（类似关闭�
       }
     }
     if (w.master >= 0) close(w.master);
-    w.out_key.clear(); w.out_reply.clear();   // 出站队列随窗口关闭释放
+    w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;   // 出站队列随窗口关闭释放
     w.master = -1; w.open = false; w.eof = false; w.child = 0;
   }
   w.launcher = false; w.line.clear();
@@ -1286,7 +1354,11 @@ void detach_current()
   }
   int hist_lines = (g_conf.bg_buffer_kb * 1024) / ws.ws_col + 64;   // ≈buffer_kb 的行数
   if (hist_lines < 64) hist_lines = 64;
-  if (!bgtask::park(slot1, w.master, w.child, w.child,
+  if (g_conf.backend == "tmux") {
+    // tmux 后端剥离：杀掉 client 即可——会话与 server 存活（destroy-unattached off），
+    // 重启或切回该槽位自动重附着（TUI 画面无损恢复），无需移交守护进程。
+    kill(-w.child, SIGHUP);
+  } else if (!bgtask::park(slot1, w.master, w.child, w.child,
                     ws.ws_col, ws.ws_row, hist_lines)) {
     term::toast("Detach failed. Session kept in this window");
     return;
@@ -1295,7 +1367,7 @@ void detach_current()
   close(w.master); w.master = -1; g_master = -1;
   w.open = false; w.eof = false; w.exec_failed = false; w.adopted = false;
   w.child = 0; w.fg_pgrp = 0; w.cursor_reset_pending = false;
-  w.out_key.clear(); w.out_reply.clear();
+  w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;
   w.launcher = false; w.line.clear();
 
   int nxt = -1;                     // 切到下一个仍开着的窗口（同 close_current 语义）
@@ -1345,7 +1417,7 @@ bool attach_parked(int n)
   w.open = true; w.eof = false; w.exec_failed = false; w.launcher = false;
   w.master = tk.master; w.child = tk.child; w.adopted = true;
   w.fg_pgrp = 0; w.cursor_reset_pending = false; w.line.clear();
-  w.out_key.clear(); w.out_reply.clear();
+  w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;
   g_cur = n;
   use_win(n);
   term::reset_cursor_style();
@@ -1401,7 +1473,7 @@ bool attach_dead(int n)
   w.open = false; w.eof = false; w.exec_failed = false;
   w.master = -1; w.child = 0; w.adopted = false;
   w.launcher = true; w.line.clear();
-  w.out_key.clear(); w.out_reply.clear();
+  w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;
   w.fg_pgrp = 0; w.cursor_reset_pending = false;
   g_cur = n;
   use_win(n);
@@ -1414,6 +1486,33 @@ bool attach_dead(int n)
   char tb[64];
   snprintf(tb, sizeof tb, "Background PTY %02d exited with %d", n + 1, code);
   term::toast(tb);
+  return true;
+}
+
+// tmux 后端重附着：spawn 一个新 client（tmux new -A）接入既有会话 cardterm_PTY_NN。
+// attach 触发全屏重绘 → 现有解析路径恢复画面（TUI 无损）。区别于 attach_parked
+// （bgtask TAKEOVER 收回 master fd），这里窗口持有 client 的 PTY master。
+static bool tmux_reattach(int n)
+{
+  Win& w = g_wins[n];
+  if (w.open) return true;
+  if (w.font_size < 0) w.font_size = g_opt.font_size;
+  if (w.ts == nullptr) {
+    w.ts = term::state_new(win_opt(w));
+    if (w.ts == nullptr) return false;
+  }
+  g_cur = n;
+  use_win(n);
+  splash_show(n);                    // attach 全屏重绘会覆盖；仅作干净底
+  int master = -1;
+  bool ef = false;
+  pid_t pid = spawn(session_argv(g_default_cmd, n + 1), &master, &ef);
+  if (pid < 0) return false;
+  w.open = true; w.launcher = false; w.eof = false;
+  w.master = master; w.child = pid; w.exec_failed = ef; w.adopted = false;
+  w.fg_pgrp = 0; w.cursor_reset_pending = false;
+  g_master = master;
+  term::present();
   return true;
 }
 
@@ -1440,8 +1539,16 @@ void switch_to(int n, bool toast = true, bool banner = true)   // Ctrl+Alt+F1~F1
     term::view_follow();            // 切窗目标也跳底（离开侧已跳）
     term::invalidate();             // 切窗 = 整屏重画（防旧窗口残留）
     term::present();
-  } else if (bgtask::session_exists(n + 1)) {   // 槽位有被剥离的会话 → 重附着（req 6）
+  } else if (bgtask::session_exists(n + 1)) {   // 槽位有会话（bgtask 剥离或 tmux 后端托管）
     if (attach_parked(n)) {
+      if (toast) {
+        char tb[48];
+        snprintf(tb, sizeof tb, "Attached PTY %02d", n + 1);
+        term::toast(tb);
+      }
+      return;
+    }
+    if (g_conf.backend == "tmux" && tmux_reattach(n)) {   // 非 bgtask 剥离 = tmux 托管：新 client 重附着
       if (toast) {
         char tb[48];
         snprintf(tb, sizeof tb, "Attached PTY %02d", n + 1);
@@ -1488,6 +1595,77 @@ static void sync_fg_programs()
   }
 }
 
+// Fn+V / Super+V：粘贴剪贴板到当前窗口 PTY。
+// 数据源 = OSC 52 内存剪贴板（term::clipboard_text，必要时从盘回读一次）。
+// bracketed paste（CSI ?2004）开启时用 ESC[200~ … ESC[201~ 包裹，应用可区分
+// 粘贴与键入（多行文本不会被当作命令逐行执行）。粘贴体进 Win::paste 缓冲，
+// 由 pump_out 分片限速排空（大粘贴不淹没 PTY 输入缓冲）。
+static void do_paste()
+{
+  Win& w = g_wins[g_cur];
+  if (!w.open || w.master < 0) return;
+  std::string data = term::clipboard_text();
+  if (data.empty()) { term::toast("Clipboard empty"); return; }
+  constexpr size_t kPasteMax = 256 * 1024;          // 粘贴上限：防超大剪贴板吃内存
+  if (data.size() > kPasteMax) {
+    data.resize(kPasteMax);
+    term::toast("Paste truncated to 256KB");
+  }
+  std::string body;
+  if (term::paste_mode()) {
+    body.reserve(data.size() + 12);
+    body += "\033[200~"; body += data; body += "\033[201~";
+  } else {
+    body.swap(data);
+  }
+  w.paste.clear();                                  // 新粘贴替换未发完的旧粘贴
+  w.paste_off = 0;
+  w.paste.swap(body);
+}
+
+// ── Fn+J（PrSc/SysRq）：导出当前终端全部缓冲区为纯文本文件（不常用功能）──
+// 语义（产品定稿）：一个缓冲行 = 一条文本行（保留视觉折行，行长 ≤ kCols），行内
+// 空格保留、行尾空格裁剪、空行原样、CR 重绘取缓冲最终内容、纯文本、不对齐
+// （term::buffer_dump）。目录 = [general] export_dir（默认 ~/Documents/cardterm，
+// mkdir -p 式逐级创建）；文件名格式固定 cardterm_PTYxx_<unix 时间戳>.txt。
+static std::string export_dir_resolved()
+{
+  std::string d = g_conf.export_dir;
+  if (d.empty()) d = "~/Documents/cardterm";
+  const char* h = getenv("HOME");
+  const std::string home = h ? h : "";
+  if (d == "~" || d == "home" || d == "$HOME") d = home;
+  else if (d.size() >= 2 && d[0] == '~' && d[1] == '/') d = home + d.substr(1);
+  while (d.size() > 1 && d.back() == '/') d.pop_back();   // 去尾部斜杠（容错 ~/xx/ 写法）
+  return d;
+}
+static bool mkdir_p(const std::string& dir)         // mkdir -p：逐级创建，已存在视为成功
+{
+  std::string p;
+  for (size_t i = 1; i <= dir.size(); i++) {
+    if (i != dir.size() && dir[i] != '/') continue;
+    p = dir.substr(0, i);
+    if (!p.empty() && mkdir(p.c_str(), 0755) != 0 && errno != EEXIST) return false;
+  }
+  return true;
+}
+static void do_export()
+{
+  if (g_wins[g_cur].ts == nullptr) return;          // 启动器/帮助页无终端缓冲
+  const std::string dir = export_dir_resolved();
+  if (!mkdir_p(dir)) { term::toast("Export failed"); return; }
+  char name[64];
+  snprintf(name, sizeof name, "cardterm_PTY%02d_%llu.txt",
+           g_cur + 1, (unsigned long long)time(nullptr));
+  const std::string path = dir + "/" + name;
+  const std::string text = term::buffer_dump();
+  FILE* f = fopen(path.c_str(), "wb");
+  if (f == nullptr) { term::toast("Export failed"); return; }
+  const size_t n = fwrite(text.data(), 1, text.size(), f);
+  const int rc = fclose(f);
+  term::toast((rc == 0 && n == text.size()) ? "Output exported to file" : "Export failed");
+}
+
 bool check_exits(int* rc)
 {
   for (int i = 0; i < g_win_count; i++) {
@@ -1512,7 +1690,7 @@ bool check_exits(int* rc)
     if (!gone) continue;
 
     close(w.master); w.master = -1;
-    w.out_key.clear(); w.out_reply.clear();   // 进程退出：出站队列清空释放
+    w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;   // 进程退出：出站队列清空释放
     w.cursor_reset_pending = false; w.fg_pgrp = 0;
     int st = w.status;
     const int code = status_code(st);
@@ -1566,7 +1744,7 @@ void kill_all()
         kill(-w.child, SIGKILL);        // 附着会话：非亲生 waitpid 不可用，按 pgid 补刀
       }
       close(w.master); w.master = -1; w.open = false;
-      w.out_key.clear(); w.out_reply.clear();   // 出站队列清空释放
+      w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;   // 出站队列清空释放
     }
     if (w.ts != nullptr) { term::state_free(w.ts); w.ts = nullptr; }
   }
@@ -1603,14 +1781,38 @@ int run(const std::vector<std::string>& first_cmd, const term::Options& opt)
   int dead_slot = -1;               // Q6：已剥离但程序已退出的槽位（最小号优先）
   for (int i = 0; i < g_win_count && dead_slot < 0; i++)
     if (bgtask::has_dead(i + 1)) dead_slot = i;
+  // tmux 后端启动恢复：枚举既有 cardterm_PTY_* 会话（本后端托管与 bgtask 剥离的同名共存）
+  std::vector<int> tmux_slots;
+  if (g_conf.backend == "tmux") {
+    for (const std::string& nm : bgtask::list_sessions()) {
+      int n1 = 0;
+      if (sscanf(nm.c_str(), "cardterm_PTY_%d", &n1) == 1 && n1 >= 1 && n1 <= g_win_count)
+        tmux_slots.push_back(n1 - 1);
+    }
+  }
   if (bg_slot >= 0) {
     g_cur = bg_slot;
-    if (attach_parked(bg_slot)) {
+    bool ok = attach_parked(bg_slot);
+    if (!ok && g_conf.backend == "tmux") ok = tmux_reattach(bg_slot);   // tmux 托管会话：新 client 附着
+    if (ok) {
       char tb[48];
       snprintf(tb, sizeof tb, "Attached PTY %02d", bg_slot + 1);
       term::toast(tb);
     } else {
       launcher_show(bg_slot);       // 附着失败（守护进程/tmux 异常）：退化为初始界面
+    }
+    // tmux 后端：其余有会话的槽位一并恢复（每窗一个 client，切窗即见）
+    if (g_conf.backend == "tmux") {
+      for (int s : tmux_slots) {
+        if (s == bg_slot || g_wins[s].open) continue;
+        tmux_reattach(s);
+      }
+      if (g_cur != bg_slot && g_wins[bg_slot].open) {     // 回到最小号窗口
+        g_cur = bg_slot;
+        use_win(bg_slot);
+        term::invalidate();
+        term::present();
+      }
     }
   } else if (dead_slot >= 0) {
     g_cur = dead_slot;
@@ -1639,7 +1841,7 @@ int run(const std::vector<std::string>& first_cmd, const term::Options& opt)
     }
     int master = -1;
     bool ef = false;
-    pid_t pid = spawn(first_cmd, &master, &ef);
+    pid_t pid = spawn(session_argv(first_cmd, 1), &master, &ef);
     if (pid < 0) {
       term::write("\033[38;2;255;80;80mcardterm: cannot start session\033[0m\r\n");
       term::present();
@@ -1713,6 +1915,8 @@ int run(const std::vector<std::string>& first_cmd, const term::Options& opt)
         else if (cmd == kbd::Cmd::FontDown) change_font(-1);
         else if (cmd == kbd::Cmd::FontUp)   change_font(+1);
         else if (cmd == kbd::Cmd::ShowHelp) show_help_in_empty_window();
+        else if (cmd == kbd::Cmd::Paste) do_paste();            // Fn+V / Super+V：粘贴剪贴板
+        else if (cmd == kbd::Cmd::Export) do_export();          // Fn+J：导出缓冲区到文件
         else if (cmd == kbd::Cmd::Detach) {
           detach_current();                       // Fn+A / Super+A：剥离到后台
           if (g_quit_after_close) return 0;       // 剥离末窗：倒计时已结束，退出

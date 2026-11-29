@@ -659,6 +659,7 @@ void process_external(Dev& d, int slot, const struct input_event& ev)
         case KEY_A:                 c = Cmd::Detach;   break;
         case KEY_H:                 c = Cmd::ShowHelp; break;
         case KEY_SPACE:             c = Cmd::ImeToggle; break;   // Super+空格=中/英输入
+        case KEY_V:                 c = Cmd::Paste;    break;   // Super+V=粘贴剪贴板
         default:
           if (code >= KEY_F1 && code <= KEY_F10)
             c = (Cmd)((int)Cmd::Win1 + (code - KEY_F1));
@@ -672,7 +673,7 @@ void process_external(Dev& d, int slot, const struct input_event& ev)
       switch (code) {
         case KEY_LEFT: case KEY_RIGHT: case KEY_UP: case KEY_DOWN:
         case KEY_W: case KEY_E: case KEY_U: case KEY_I: case KEY_Q:
-        case KEY_A: case KEY_H: case KEY_SPACE:
+        case KEY_A: case KEY_H: case KEY_SPACE: case KEY_V:
         case KEY_F1: case KEY_F2: case KEY_F3: case KEY_F4: case KEY_F5: case KEY_F6:
         case KEY_F7: case KEY_F8: case KEY_F9: case KEY_F10: case KEY_F11: case KEY_F12:
           return;
@@ -1032,12 +1033,23 @@ void process(const struct input_event& ev)
       case KEY_BRIGHTNESSUP:  c = Cmd::FontUp;   break;
       case KEY_MUTE:          c = Cmd::Detach;   break;
       case KEY_HELP:          c = Cmd::ShowHelp; break;
+      // Fn+J（PrSc/SysRq）：导出当前终端缓冲区到文件。keymap2 只在 Fn 层
+      // 产生 KEY_SYSRQ（基础层 J = KEY_J），无需再查 Fn 状态。
+      case KEY_SYSRQ:         c = Cmd::Export;   break;
       // Fn+空格：切换中/英输入。keymap2 对 Space 维持 KEY_SPACE（与裸空格同码），
       // 只能靠 Fn 修饰状态（按住/One-shot/锁定）区分——裸空格照常回显。
       case KEY_SPACE:
         if (mod_effective(kModFn)) {
           consume_one_shot();                 // 消费 Fn One-shot 令牌（同普通字符键）
           c = Cmd::ImeToggle;
+        }
+        break;
+      // Fn+V=粘贴剪贴板。keymap2 对 V 维持 KEY_V（与裸 V 同码），
+      // 靠 Fn 修饰状态区分（与 Fn+空格 同款判定）——裸 V 照常回显。
+      case KEY_V:
+        if (mod_effective(kModFn)) {
+          consume_one_shot();
+          c = Cmd::Paste;
         }
         break;
       default: break;

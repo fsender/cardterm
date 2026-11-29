@@ -86,6 +86,9 @@ void write(const char* s);          // 输出文本（解析 ANSI 转义序列�
 void write(const char* s, size_t n);// 输出 n 字节（PTY 数据可能含 \0）
 void putc(char c);                  // 输出单字符（\n \r \b \t 均处理）
 void backspace();                   // 退格并擦除（键盘 Backspace）
+bool paste_mode();                  // bracketed paste（CSI ?2004）当前状态：粘贴注入包裹 200~/201~ 用
+std::string clipboard_text();       // 剪贴板内容（OSC 52 内存值）：Fn+V 粘贴数据源
+std::string buffer_dump();          // 全部缓冲区纯文本导出（Fn+J）：视觉折行/行尾裁空/U+FFFD 占位
 void present();                     // 立即上屏（把当前脏行画出来 + 光标）
 void fill_bg();                     // 整屏填背景色/背景图（缩放 rewrap 前清残影用）
 void tick();                    // 光标闪烁节拍（UI 循环每 ≤100ms 调用；兼作合帧节拍）

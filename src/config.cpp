@@ -37,6 +37,15 @@ const char* kDefaultIni =
     "# In a new empty window, type $SHELL or shell + Enter to open the default shell.\n"
     "# Leave empty to show the launcher instead (type a command there, e.g. bash/ssh).\n"
     "launch=$SHELL\n"
+    "# Session backend: shell (default) = direct launch, session dies with cardterm;\n"
+    "#   tmux = sessions survive exit/crash and reattach on restart (requires tmux).\n"
+    "backend=shell\n"
+    "# Buffer export (Fn+J): writes this terminal's whole buffer (scrollback + screen)\n"
+    "# as plain text to a file in this directory, one text line per buffer row (visual\n"
+    "# wraps kept, trailing spaces trimmed). Default: ~/Documents/cardterm (created on\n"
+    "# demand). Edit the path to change; the filename format is fixed and not editable:\n"
+    "# cardterm_PTYxx_<unixtime>.txt\n"
+    "export_dir=~/Documents/cardterm\n"
     "# Working directory for that program:\n"
     "#   home / ~ / $HOME = home directory; ~/foo = home/foo; anything else = literal\n"
     "#   path; empty = inherit cardterm's working directory.\n"
@@ -69,13 +78,13 @@ const char* kDefaultIni =
     "#   false: the feature is disabled (Fn+Space shows a notice).\n"
     "enable_zh_cn_input=true\n"
     "# Candidate script conversion:\n"
-    "#   simplified_traditional = all (default): no conversion; both simplified and\n"
-    "#     traditional forms can appear as candidates;\n"
-    "#     simplified: convert all candidates to simplified Chinese;\n"
-    "#     traditional: convert all candidates to traditional Chinese.\n"
-    "# This seeds the generated rime user config (luna_pinyin.custom.yaml) on first\n"
-    "# run; afterwards edit that rime config file directly to change the conversion.\n"
-    "simplified_traditional=all\n"
+    "#   simplified_traditional = simplified (default): candidates show only\n"
+    "#     simplified Chinese;\n"
+    "#     traditional: candidates show only traditional Chinese;\n"
+    "#     all: no conversion; both simplified and traditional forms can appear.\n"
+    "# Enforced by cardterm at the candidate display layer on every start\n"
+    "# (converted + filtered); no other config or rime file needs editing.\n"
+    "simplified_traditional=simplified\n"
     "# Custom symbol table for the 'i' symbol picker in CN mode: one string, each\n"
     "# character is one selectable symbol, at most 891 symbols (99 pages max).\n"
     "# Empty (default): built-in 70-symbol set (，。？！、：；—…“”（）《》「」‘’\n"
@@ -320,6 +329,11 @@ bool load(Config& out)
 
     if (!strcmp(section, "general")) {
       if (!strcmp(key, "launch")) out.launch = val;   // 保留原文（显示 $SHELL；执行时展开）
+      else if (!strcmp(key, "backend")) {             // 会话后端：shell（默认）/ tmux
+        out.backend = val;
+        if (out.backend != "tmux") out.backend = "shell";
+      }
+      else if (!strcmp(key, "export_dir")) out.export_dir = val;   // Fn+J 缓冲区导出目录
       else if (!strcmp(key, "cwd")) out.cwd = val;
       else if (!strcmp(key, "unicode")) {
         const char* v = val;
@@ -367,7 +381,8 @@ bool load(Config& out)
       } else if (!strcmp(key, "simplified_traditional")) {  // all / simplified / traditional
         if (strcasecmp(val, "simplified") == 0) out.ime_script = ime::Script::Simplified;
         else if (strcasecmp(val, "traditional") == 0) out.ime_script = ime::Script::Traditional;
-        else out.ime_script = ime::Script::All;         // all（默认）或未识别值 = 不转换
+        else if (strcasecmp(val, "all") == 0) out.ime_script = ime::Script::All;   // 显式 all = 不转换
+        else out.ime_script = ime::Script::Simplified;  // 未识别值 = 默认 simplified
       } else if (!strcmp(key, "custom_symbols")) {      // i 符号框自定义符号串（上限 891 个）
         out.ime_custom_symbols = utf8_clamp(val, 891);
       // ── 旧键（rc108 及更早）兼容读取（同段同名后写覆盖前写）────────

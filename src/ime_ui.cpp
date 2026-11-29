@@ -13,6 +13,10 @@
 namespace ime_ui {
 namespace {
 
+// 盒显隐代数：盒隐藏时 +1，纳入内容指纹——同内容「隐藏→再现」时指纹必变，强制重画。
+// 修复 bug：拼音 a→退格→a（同字母）第二次不弹候选框（指纹同→ov_begin 误判未变跳过）。
+static uint32_t s_box_gen = 0;
+
 // ── 几何常量（用户规格）────────────────────────────────────────
 constexpr int kBoxH     = 79;    // 固定总高（2 + 5*15 + 2）
 constexpr int kRowH     = 15;    // 每选项行高（文本 14px + 上方 1px）
@@ -199,7 +203,7 @@ void paint_box(const ime::UiState& st, const Colors& C, int out_rect[4])
     // 半透明：内容层走合成画布（魔数蒙版模型；0 = 不透明快速路径）
     uint32_t sig = 2166136261u;
     auto fnv = [&sig](uint32_t v) { sig = (sig ^ v) * 16777619u; };
-    fnv(1u); fnv((uint32_t)bx); fnv((uint32_t)by); fnv((uint32_t)W);
+    fnv(1u); fnv(s_box_gen); fnv((uint32_t)bx); fnv((uint32_t)by); fnv((uint32_t)W);
     fnv(c565(C.base)); fnv(c565(C.border)); fnv(c565(C.text));
     const uint16_t avoid[3] = { c565(C.base), c565(C.border), c565(C.text) };
     const uint16_t magic = term::ov_magic(c565(C.base), avoid, 3);
@@ -241,7 +245,7 @@ void paint_box(const ime::UiState& st, const Colors& C, int out_rect[4])
   // 内容指纹 = UiState + 全部用色（变化才重画内容层）
   uint32_t sig = 2166136261u;
   auto fnv = [&sig](uint32_t v) { sig = (sig ^ v) * 16777619u; };
-  fnv((uint32_t)bx); fnv((uint32_t)by); fnv((uint32_t)W);
+  fnv(s_box_gen); fnv((uint32_t)bx); fnv((uint32_t)by); fnv((uint32_t)W);
   fnv((uint32_t)st.ncand); fnv((uint32_t)st.page); fnv((uint32_t)st.pages);
   fnv((uint32_t)st.sel); fnv(st.symbol ? 1u : 0u);
   for (const char* q = st.preedit.c_str(); *q; q++) fnv((uint32_t)(unsigned char)*q);
@@ -346,6 +350,7 @@ void paint()
                             st.preedit.c_str(), C.reg7, 0);
   }
   if (box_now) paint_box(st, C, br);
+  else s_box_gen++;   // 盒隐藏：代数+1，令同内容再现必重画（修 a→退格→a 不弹框 bug）
 
   // 标脏旧区（下一拍合帧恢复终端内容）；br 已回填后再比
   const bool box_changed = s_last_box_valid &&

@@ -13,7 +13,7 @@
 //
 //   [ime]                       # 中文输入（拼音 / RIME），详见 kDefaultIni 注释
 //   enable_zh_cn_input=true     # 中文输入功能开关（false = 禁用）
-//   simplified_traditional=all  # all 不转换（默认）/ simplified 仅简体 / traditional 仅繁体
+//   simplified_traditional=simplified  # simplified 仅简体（默认）/ traditional 仅繁体 / all 不转换
 //   custom_symbols=             # i 符号框自定义符号串（空 = 内置全角表；上限 891 个）
 //
 //   [font]
@@ -78,6 +78,14 @@ struct Config {
     0x636163, 0xFF4D52, 0x31D752, 0xEFEB31, 0x5AC7FF, 0xFFAAF7, 0x21DFC6, 0xFFFFFF,
   };
   std::string launch;                // 启动时默认运行命令（空 = 启动器）
+  // 会话后端（[general] backend）：shell（默认）= 直接运行 launch；
+  //   tmux = 托管给 `tmux -L cardterm`（会话名 cardterm_PTY_NN）：cardterm 退出/崩溃
+  //   后会话存活，重启或切回该槽位自动重附着（TUI 画面无损恢复）。依赖 tmux。
+  std::string backend = "shell";
+  // 缓冲区导出目录（[general] export_dir，Fn+J）：默认 ~/Documents/cardterm（空=默认）。
+  //   ~/x = 家目录下 x；home/~/$HOME = 家目录；其余按字面路径。目录按需 mkdir -p 创建；
+  //   文件名格式固定 cardterm_PTYxx_<unix 时间戳>.txt，不可配置。
+  std::string export_dir;
   std::string cwd;                   // 启动工作目录（home/~/$HOME = 家目录；
                                      //   ~/xxx = 家目录下 xxx；其余按字面路径；
                                      //   空 = 继承父进程目录）
@@ -102,9 +110,9 @@ struct Config {
                                     //   [background] buffer_kb，16–4096（4MB 上限），超出钳位）
   // ── [ime] 中文输入（拼音）子系统 ─────────────────────────────
   bool        ime_enabled = true;       // enable_zh_cn_input：功能开关（默认启用）
-  ime::Script ime_script = ime::Script::All;
-                                        // simplified_traditional：all 不转换（默认）/
-                                        //   simplified 仅简体 / traditional 仅繁体；
+  ime::Script ime_script = ime::Script::Simplified;
+                                        // simplified_traditional：simplified 仅简体（默认）/
+                                        //   traditional 仅繁体 / all 不转换；
                                         //   首次生成 rime 用户配置用，之后以 rime 配置文件为准
   std::string ime_custom_symbols;       // custom_symbols：`i` 符号框自定义符号串
                                         //   （每字符一个符号，上限 891 个；空 = 内置全角表）
