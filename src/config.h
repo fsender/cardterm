@@ -82,7 +82,7 @@ struct Config {
   //   tmux = 托管给 `tmux -L cardterm`（会话名 cardterm_PTY_NN）：cardterm 退出/崩溃
   //   后会话存活，重启或切回该槽位自动重附着（TUI 画面无损恢复）。依赖 tmux。
   std::string backend = "shell";
-  // 缓冲区导出目录（[general] export_dir，Fn+J）：默认 ~/Documents/cardterm（空=默认）。
+  // 缓冲区导出目录（[general] export_dir，Fn+Y）：默认 ~/Documents/cardterm（空=默认）。
   //   ~/x = 家目录下 x；home/~/$HOME = 家目录；其余按字面路径。目录按需 mkdir -p 创建；
   //   文件名格式固定 cardterm_PTYxx_<unix 时间戳>.txt，不可配置。
   std::string export_dir;

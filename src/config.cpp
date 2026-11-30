@@ -40,7 +40,7 @@ const char* kDefaultIni =
     "# Session backend: shell (default) = direct launch, session dies with cardterm;\n"
     "#   tmux = sessions survive exit/crash and reattach on restart (requires tmux).\n"
     "backend=shell\n"
-    "# Buffer export (Fn+J): writes this terminal's whole buffer (scrollback + screen)\n"
+    "# Buffer export (Fn+Y): writes this terminal's whole buffer (scrollback + screen)\n"
     "# as plain text to a file in this directory, one text line per buffer row (visual\n"
     "# wraps kept, trailing spaces trimmed). Default: ~/Documents/cardterm (created on\n"
     "# demand). Edit the path to change; the filename format is fixed and not editable:\n"
@@ -333,7 +333,7 @@ bool load(Config& out)
         out.backend = val;
         if (out.backend != "tmux") out.backend = "shell";
       }
-      else if (!strcmp(key, "export_dir")) out.export_dir = val;   // Fn+J 缓冲区导出目录
+      else if (!strcmp(key, "export_dir")) out.export_dir = val;   // Fn+Y 缓冲区导出目录
       else if (!strcmp(key, "cwd")) out.cwd = val;
       else if (!strcmp(key, "unicode")) {
         const char* v = val;

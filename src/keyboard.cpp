@@ -209,6 +209,7 @@ const Map kStdControls[] = {
   {110,"Ins"},{111,"Del"},{102,"Home"},{107,"End"},
   {104,"PgUp"},{109,"PgDn"},
   {103,"Up"},{108,"Dn"},{105,"Lt"},{106,"Rt"},
+  {99,"PrSc"},                          // 外接 PrtSc-SysRq：按物理键语义透传（KKP CSI 57361 u）
 };
 
 // 标准布局可打印键的未上档/上档字符（KKP 编码用；false=非打印键）
@@ -660,6 +661,8 @@ void process_external(Dev& d, int slot, const struct input_event& ev)
         case KEY_H:                 c = Cmd::ShowHelp; break;
         case KEY_SPACE:             c = Cmd::ImeToggle; break;   // Super+空格=中/英输入
         case KEY_V:                 c = Cmd::Paste;    break;   // Super+V=粘贴剪贴板
+        case KEY_Y:                 c = Cmd::Export;   break;   // Super+Y=导出缓冲区
+        case KEY_J:                 return;                     // Super+J 保留：无效果
         default:
           if (code >= KEY_F1 && code <= KEY_F10)
             c = (Cmd)((int)Cmd::Win1 + (code - KEY_F1));
@@ -674,6 +677,7 @@ void process_external(Dev& d, int slot, const struct input_event& ev)
         case KEY_LEFT: case KEY_RIGHT: case KEY_UP: case KEY_DOWN:
         case KEY_W: case KEY_E: case KEY_U: case KEY_I: case KEY_Q:
         case KEY_A: case KEY_H: case KEY_SPACE: case KEY_V:
+        case KEY_Y: case KEY_J:
         case KEY_F1: case KEY_F2: case KEY_F3: case KEY_F4: case KEY_F5: case KEY_F6:
         case KEY_F7: case KEY_F8: case KEY_F9: case KEY_F10: case KEY_F11: case KEY_F12:
           return;
@@ -1033,9 +1037,17 @@ void process(const struct input_event& ev)
       case KEY_BRIGHTNESSUP:  c = Cmd::FontUp;   break;
       case KEY_MUTE:          c = Cmd::Detach;   break;
       case KEY_HELP:          c = Cmd::ShowHelp; break;
-      // Fn+J（PrSc/SysRq）：导出当前终端缓冲区到文件。keymap2 只在 Fn 层
-      // 产生 KEY_SYSRQ（基础层 J = KEY_J），无需再查 Fn 状态。
-      case KEY_SYSRQ:         c = Cmd::Export;   break;
+      // Fn+Y=导出当前终端缓冲区到文件。keymap2 对 Y 维持 KEY_Y（与裸 Y 同码），
+      // 靠 Fn 修饰状态区分（与 Fn+V 同款判定）——裸 Y 照常回显。
+      case KEY_Y:
+        if (mod_effective(kModFn)) {
+          consume_one_shot();
+          c = Cmd::Export;
+        }
+        break;
+      // Fn+J（keymap2 的 PrSc/SysRq，键码 KEY_SYSRQ）不再作本地命令：按物理
+      // PrtSc-SysRq 键语义透传给应用（KKP 下发 CSI 57361 u；legacy 与主流一致不发）。
+      // fall through to normal key flow
       // Fn+空格：切换中/英输入。keymap2 对 Space 维持 KEY_SPACE（与裸空格同码），
       // 只能靠 Fn 修饰状态（按住/One-shot/锁定）区分——裸空格照常回显。
       case KEY_SPACE:

@@ -264,6 +264,7 @@ std::string kkp_seq(const kbd::KeyEvent& e, uint32_t f)
   struct K { uint32_t key; char fin; };
   static const struct { uint16_t code; K k; } kTab[] = {
     {1,   {27,  'u'}}, {28, {13, 'u'}}, {15, {9, 'u'}}, {14, {127, 'u'}},
+    {99,  {57361, 'u'}},                              // PrSc/SysRq → kitty PRINT_SCREEN
     {103, {1,  'A'}}, {108, {1, 'B'}}, {106, {1, 'C'}}, {105, {1, 'D'}},
     {102, {1,  'H'}}, {107, {1, 'F'}},
     {110, {2,  '~'}}, {111, {3, '~'}}, {104, {5, '~'}}, {109, {6, '~'}},
@@ -296,7 +297,9 @@ std::string kkp_seq(const kbd::KeyEvent& e, uint32_t f)
   else if (!func)
     u_form = true;                                    // 可打印键的转义形态即 u 形态
   else
-    u_form = false;                                   // 箭头/F 键/~ 键：final 形态
+    u_form = (k.fin == 'u');                          // 箭头/F 键/~ 键走 final 形态；PUA 功能键
+                                                      // （PRINT_SCREEN=57361 等）无 legacy 编码，
+                                                      // 固定 CSI u 形态（kitty 规格）
 
   if (!u_form && func && k.fin == 'u') return std::string();  // 旧字节交回旧路径
 
@@ -812,12 +815,17 @@ void launcher_help()                // help：清屏 + 帮助 + 回到启动器
   // 未启用中文输入时不显示本提示行（im 入口命令本身仍保留，简化代码设计）。
   if (g_conf.ime_enabled)
     line("Type \"im\" here     ", "Help about CN Input method.");
+  // 粘贴/导出快捷键行：键名黄色、说明默认色（同前几行）
+  h += kYellow; h += "Fn+V";
+  h += kGray;   h += " Paste         ";
+  h += kYellow; h += "Fn+Y";
+  h += kGray;   h += " Export output to file";
+  h += kReset;  h += "\r\n";
   // 配置文件提示（文件名亮绿色，其余默认颜色）
   h += kReset;
   h += "Open ";
   h += "\033[38;2;80;255;80m"; h += "~/.config/cardterm/config.ini";   // 亮绿色文件名
-  h += kReset; h += " file to edit\r\n";
-  h += "settings and configurations.\r\n";
+  h += kReset; h += " to configure.\r\n";
   // 署名两行：人名白色 (FFFFFF)，URL 与标题同 kBlue (#50C8FF)
   h += "Created by ";
   h += kWhite; h += "FriendshipEnder (GitHub: fsender)";

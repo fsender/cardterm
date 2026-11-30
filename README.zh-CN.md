@@ -72,7 +72,9 @@ cardterm ssh user@host   # 运行 ssh
 | `Fn+Q` | 关闭当前终端（类似关闭标签页） |
 | `Fn+U` / `Fn+I` | 当前窗口字号变小 / 变大（4×7 / 6×10 / 8×14） |
 | `Fn+A` / `Super+A` | 剥离当前会话到后台持续运行（重开 cardterm 自动接回） |
-| `Fn+J` | 导出当前终端全部缓冲区为纯文本文件（不常用功能；导出目录见配置 `export_dir`） |
+| `Fn+V` / `Super+V` | 粘贴剪贴板（OSC 52）内容到终端 |
+| `Fn+Y` / `Super+Y` | 导出当前终端全部缓冲区为纯文本文件（不常用功能；导出目录见配置 `export_dir`） |
+| `Fn+J` | PrtSc/SysRq 键透传给应用（kitty 协议下发 `CSI 57361 u`；legacy 模式不发） |
 | `Fn+H` / `Super+H` | 在空闲窗口显示帮助页（当前窗口已空则就地显示） |
 | `Shift+PgUp/PgDn` | 回滚翻页 |
 | `Ctrl+Shift+↑/↓` | 回滚一行 |
@@ -88,7 +90,7 @@ launch=bash                  # 无参数启动时运行；留空 = 启动器
 cwd=home                     # 工作目录：home/~/$HOME；~/x；其它按字面；空=继承
 windows=12                   # 终端窗口槽位数（2–32，默认 12）；直切快捷键超过此数仅弹 toast 提示
 unicode=yes                  # no → LANG=C，TUI 用 ACS 框线
-export_dir=~/Documents/cardterm   # Fn+J 缓冲区导出目录：把全部缓冲（滚动区+当前屏）导出为
+export_dir=~/Documents/cardterm   # Fn+Y 缓冲区导出目录：把全部缓冲（滚动区+当前屏）导出为
                              #   纯文本——一行缓冲行 = 一行文本（保留视觉折行，行长 ≤ 网格宽度），
                              #   行内空格保留、行尾空格裁剪、空行原样、CR 重绘行取最终内容。
                              #   默认 ~/Documents/cardterm（不存在时自动创建）；修改此路径即可改目录。

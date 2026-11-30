@@ -3,6 +3,21 @@
 cardterm 版本变更记录（格式参考 Keep a Changelog）。
 版本号语义：0.x 阶段按需递增，破坏性/重要变更记入对应版本小节。
 
+## [1.4.2] - 2026-11-30 （键位改绑：导出挪 Fn+Y、Fn+J 还给 PrSc）
+
+### 新增 / 变更
+
+- **导出快捷键改绑**：导出缓冲区从 `Fn+J` 挪到 **`Fn+Y`**（外接 `Super+Y`），
+  语义与配置（`export_dir`）不变。
+- **`Fn+J` 还原为物理 PrtSc-SysRq 键语义**：透传给应用——kitty 键盘协议开启时
+  发 `CSI 57361;1 u`（规格 PRINT_SCREEN 码），legacy 模式与主流终端一致不发；
+  外接键盘的 PrtSc 键同语义（此前被静默丢弃）。顺带修正 KKP 编码：PUA 功能键
+  （57361 等）改走 CSI u 形态，此前会误发 `CSI 0;1 u`。
+- **外接 `Super+J` 定为无效果**（吞键，不再漏打字母 j）。
+- **帮助页**：`Type "im" here` 下新增一行 `Fn+V Paste   Fn+Y Export output to file`
+  （快捷键黄色、说明默认色）；配置提示两行并成一行
+  `Open ~/.config/cardterm/config.ini to configure.`。
+
 ## [1.4.1] - 2026-11-30 （重新打包修复）
 
 ### 修复

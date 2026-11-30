@@ -79,7 +79,9 @@ cardterm ssh user@host   # run ssh
 | `Fn+Q` | Close current terminal (like closing a tab) |
 | `Fn+U` / `Fn+I` | Smaller / larger font for this window (4×7 / 6×10 / 8×14) |
 | `Fn+A` / `Super+A` | Detach this session to the background (keeps running; reopen to attach) |
-| `Fn+J` | Export this terminal's whole buffer to a plain-text file (rarely used; see `export_dir` below) |
+| `Fn+V` / `Super+V` | Paste the clipboard (OSC 52) into the terminal |
+| `Fn+Y` / `Super+Y` | Export this terminal's whole buffer to a plain-text file (rarely used; see `export_dir` below) |
+| `Fn+J` | PrtSc/SysRq key pass-through to the application (kitty protocol: `CSI 57361 u`; nothing in legacy mode) |
 | `Fn+H` / `Super+H` | Show help in an empty window (in place when the current window is already empty) |
 | `Shift+PgUp/PgDn` | Scrollback by page |
 | `Ctrl+Shift+↑/↓` | Scrollback by line |
@@ -97,7 +99,7 @@ cwd=home                     # working dir: home/~/$HOME; ~/x; literal otherwise
 windows=12                   # terminal window slots (2-32, default 12); shortcuts targeting
                              #   a slot above the count show a toast and do nothing
 unicode=yes                  # no → LANG=C (TUIs draw ACS lines instead of wide glyphs)
-export_dir=~/Documents/cardterm   # Fn+J buffer export target: dumps the whole buffer
+export_dir=~/Documents/cardterm   # Fn+Y buffer export target: dumps the whole buffer
                              #   (scrollback + screen) as plain text — one text line per
                              #   buffer row (visual wraps kept, ≤ the grid width per line),
                              #   interior spaces kept, trailing spaces trimmed, empty rows
