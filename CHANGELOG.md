@@ -3,6 +3,28 @@
 cardterm 版本变更记录（格式参考 Keep a Changelog）。
 版本号语义：0.x 阶段按需递增，破坏性/重要变更记入对应版本小节。
 
+## [1.4.3] - 2026-12-01 （KKP 外接键盘键码补全 / legacy 修饰键修复 / 主备屏分栈）
+
+### 修复
+
+- **kitty 功能键码表补全（主要利好外接键盘）**：KP_Enter、Pause、Menu、
+  Caps/Num/ScrollLock、F13–F35、媒体键（播放/音量/亮度等）此前在 KKP 下误发
+  `CSI 0;1 u`，现按 kitty 规格发出正确功能键码（如 KP_Enter 发 `CSI 57414 u`）；
+  kTab 查找增加"可打印键不查表"守卫，板载符号层重定义键码不再误命中功能键表。
+  已占用的 cardterm 快捷键（Super+Q/W/E/A/H/V/Y 等）保持不透传。
+- **legacy 模式 Ctrl/Alt/Shift 族修复**：按 kitty legacy 文本键算法与 C0 表重写——
+  Enter/Tab/Backspace/Space/Esc 全部修饰组合改走 C0 表；Ctrl+Shift → `CSI u`
+  （如 `CSI 105;6 u`）、Ctrl+Alt → ESC+控制字节、Alt → ESC 前缀；ctrl 表补
+  0-9、`` ` ``、`~`、`/` 等。
+- **主/备用屏 KKP 状态分栈**：主屏与备用屏（`?1049` 等）各持独立 KKP flags 与
+  按键栈，跨屏切换不再互相污染；RIS/DECSTR 全复位与 resize 迁移两套同步处理。
+- **README `buffer_kb` 默认值修正**：256KB → 1MB（1024），与实现一致。
+
+### 文档
+
+- README（中英文）：说明新功能 `Fn+V` 粘贴、`Fn+Y` 导出；新增免责声明
+  （README 简介与配图之间加粗；app-builder 商店 description 字段最前）。
+
 ## [1.4.2] - 2026-11-30 （键位改绑：导出挪 Fn+Y、Fn+J 还给 PrSc）
 
 ### 新增 / 变更

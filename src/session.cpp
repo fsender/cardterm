@@ -265,6 +265,22 @@ std::string kkp_seq(const kbd::KeyEvent& e, uint32_t f)
   static const struct { uint16_t code; K k; } kTab[] = {
     {1,   {27,  'u'}}, {28, {13, 'u'}}, {15, {9, 'u'}}, {14, {127, 'u'}},
     {99,  {57361, 'u'}},                              // PrSc/SysRq → kitty PRINT_SCREEN
+    // ── 外接键盘功能键（板载矩阵无这些键；只为 KKP 合法编码，legacy 下忽略）──
+    {96,  {57414, 'u'}},                              // KP_Enter（legacy 语义 = Enter，走名称分支）
+    {119, {57362, 'u'}}, {139, {57363, 'u'}},         // Pause / Menu
+    {58,  {57358, 'u'}}, {69,  {57360, 'u'}}, {70,  {57359, 'u'}},   // Caps / Num / Scroll Lock
+    {183, {57376, 'u'}}, {184, {57377, 'u'}}, {185, {57378, 'u'}},   // F13–F35
+    {186, {57379, 'u'}}, {187, {57380, 'u'}}, {188, {57381, 'u'}},
+    {189, {57382, 'u'}}, {190, {57383, 'u'}}, {191, {57384, 'u'}},
+    {192, {57385, 'u'}}, {193, {57386, 'u'}}, {194, {57387, 'u'}},
+    {195, {57388, 'u'}}, {196, {57389, 'u'}}, {197, {57390, 'u'}},
+    {198, {57391, 'u'}}, {199, {57392, 'u'}}, {200, {57393, 'u'}},
+    {201, {57394, 'u'}}, {202, {57395, 'u'}}, {203, {57396, 'u'}},
+    {204, {57397, 'u'}}, {205, {57398, 'u'}},
+    {113, {57440, 'u'}}, {114, {57438, 'u'}}, {115, {57439, 'u'}},   // Mute / Vol- / Vol+
+    {163, {57435, 'u'}}, {164, {57430, 'u'}}, {165, {57436, 'u'}},   // Next / PlayPause / Prev
+    {166, {57432, 'u'}}, {167, {57437, 'u'}}, {168, {57434, 'u'}},   // Stop / Record / Rewind
+    {208, {57433, 'u'}},                              // FastForward
     {103, {1,  'A'}}, {108, {1, 'B'}}, {106, {1, 'C'}}, {105, {1, 'D'}},
     {102, {1,  'H'}}, {107, {1, 'F'}},
     {110, {2,  '~'}}, {111, {3, '~'}}, {104, {5, '~'}}, {109, {6, '~'}},
@@ -279,7 +295,9 @@ std::string kkp_seq(const kbd::KeyEvent& e, uint32_t f)
   K k{0, 'u'};
   bool func = false;
   for (const auto& r : kTab)
-    if (r.code == e.code) { k = r.k; func = true; break; }
+    // 仅非可打印键查表：板载符号层把 26/51/52/53/55/69/70/71–83/85/86/89–94 等
+    // 键码重定义成字符（与外接标准键码空间冲突），可打印键必须走文本路径。
+    if (r.code == e.code && e.lo == 0 && e.up == 0) { k = r.k; func = true; break; }
 
   // 纯文本键：保持旧路径直发文本（flag 8 除外）
   if (printable && !has_ac && !(f & 8)) {
@@ -348,7 +366,9 @@ std::string kkp_seq(const kbd::KeyEvent& e, uint32_t f)
   return std::string(buf);
 }
 
-// Ctrl+字母/符号 → 控制字符（0x00-0x1f / DEL）
+// Ctrl+字母/符号/数字 → 控制字符（0x00-0x1f / DEL）。
+// 表 = kitty 键盘规格 legacy ctrl 映射表（含 ctrl+数字、ctrl+/、ctrl+~）；
+// ctrl+0/1/9 按规格原样输出，其余未列键由调用方"不受 ctrl 影响"处理。
 int ctrl_code(char c)
 {
   if (c >= 'a' && c <= 'z') return c - 'a' + 1;
@@ -358,9 +378,19 @@ int ctrl_code(char c)
     case '[': return 0x1b;
     case '\\': return 0x1c;
     case ']': return 0x1d;
-    case '^': return 0x1e;
-    case '_': return 0x1f;
+    case '^': case '~': return 0x1e;
+    case '_': case '/': return 0x1f;
     case '?': return 0x7f;
+    case '2': return 0x00;
+    case '3': return 0x1b;
+    case '4': return 0x1c;
+    case '5': return 0x1d;
+    case '6': return 0x1e;
+    case '7': return 0x1f;
+    case '8': return 0x7f;
+    case '0': return '0';
+    case '1': return '1';
+    case '9': return '9';
     default: return -1;
   }
 }
@@ -1107,28 +1137,51 @@ void send_key(Win& w, const std::string& t, const kbd::KeyEvent& kev)
   }
 
   // ── 旧路径（xterm 传统编码；松开事件不发）───────────────────────
+  // Esc/Enter/Bksp/Tab/Space 按 kitty legacy C0 对照表：字节只随表内组合变
+  // （Shift 对多数是无操作、Tab 的 Shift=BackTab），Alt 系一律加 ESC 前缀。
+  // 其余文本键按 legacy 文本键算法：Ctrl+Shift → CSI u；Ctrl+Alt → ESC+控制字节；
+  // Ctrl+Alt+Shift（表外）→ CSI u；Alt+Shift → ESC+上档字符；单修饰各自映射。
   if (!handled && kev.ev != 3) {
-    if (t == "Esc")   feed_key(w, "\x1b", 1);
+    if (t == "Esc")   feed_key(w, al ? "\x1b\x1b" : "\x1b", al ? 2 : 1);
     else if (t == "Enter") {
-      if (m == 3) feed_key(w, "\033\r", 2);                          // Alt+Enter
-      else if (m == 1) feed_key(w, "\r", 1);
-      else { int n2 = snprintf(bb, sizeof bb, "\033[27;%d;13~", m); feed_key(w, bb, (size_t)n2); }
+      if (al) feed_key(w, "\033\r", 2);                              // 任意含 Alt：ESC CR
+      else    feed_key(w, "\r", 1);                                  // Ctrl/Shift 均无操作
     } else if (t == "Bksp") {
       if (al) { char s2[2] = { '\x1b', ct ? '\x08' : '\x7f' }; feed_key(w, s2, 2); }
       else feed_key(w, ct ? "\x08" : "\x7f", 1);
     } else if (t == "Tab") {
-      if (m == 2)      feed_key(w, "\033[Z", 3);                     // Shift+Tab = BackTab
-      else if (m == 3) feed_key(w, "\033\t", 2);                     // Alt+Tab
-      else if (m == 1) feed_key(w, "\t", 1);
-      else { int n2 = snprintf(bb, sizeof bb, "\033[27;%d;9~", m); feed_key(w, bb, (size_t)n2); }
+      if (sh) {                                                      // Shift(+Ctrl)=BackTab
+        if (al) feed_key(w, "\033\033[Z", 5);                        // Alt+Shift：ESC + BackTab
+        else    feed_key(w, "\033[Z", 3);
+      }
+      else if (al) feed_key(w, "\033\t", 2);                         // Alt(+Ctrl)+Tab
+      else feed_key(w, "\t", 1);
+    }
+    else if (t == " ") {
+      if (ct && al) { char s2[2] = { '\x1b', '\x00' }; feed_key(w, s2, 2); }   // Ctrl+Alt：ESC NUL
+      else if (ct)  feed_key(w, "\x00", 1);                       // Ctrl(+Shift)：NUL
+      else if (al)  feed_key(w, "\033 ", 2);                       // Alt(+Shift)：ESC 空格
+      else          feed_key(w, " ", 1);
     }
     else if (std::string seq = key_seq(t, m, term::app_cursor_keys()); !seq.empty())
       feed_key(w, seq.data(), seq.size());
     else if (t.size() == 1) {
       char c = t[0];
-      if (ct) {
+      const unsigned lo = (unsigned char)(kev.lo ? kev.lo : c);     // CSI u 用未上档码点
+      if (ct && sh && al) {                                         // 表外三修饰 → CSI u
+        int n2 = snprintf(bb, sizeof bb, "\033[%u;8u", lo);
+        feed_key(w, bb, (size_t)n2);
+      } else if (ct && sh) {                                        // Ctrl+Shift → CSI u
+        int n2 = snprintf(bb, sizeof bb, "\033[%u;6u", lo);
+        feed_key(w, bb, (size_t)n2);
+      } else if (ct && al) {                                        // Ctrl+Alt → ESC + 控制字节
+        int code = ctrl_code(c);
+        char s2[2] = { '\x1b', (char)(code >= 0 ? code : c) };
+        feed_key(w, s2, 2);
+      } else if (ct) {
         int code = ctrl_code(c);
         if (code >= 0) { char b = (char)code; feed_key(w, &b, 1); }
+        else feed_key(w, &c, 1);                                    // 表外键不受 ctrl 影响
       } else if (al) {
         char seq[2] = { '\x1b', c };
         feed_key(w, seq, 2);

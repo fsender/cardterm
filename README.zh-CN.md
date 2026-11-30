@@ -5,6 +5,9 @@
 **CardputerZero（M5Stack C154）上的全屏终端模拟器**：`/dev/fb0` 直驱、PTY、Unicode 点阵字体、
 多窗口、回滚、ANSI 16/256/真彩、kitty 键盘协议。
 
+**本程序仅为终端模拟器，程序自身不会收集您的任何信息，也不会联网监视和云控，
+对于使用该终端模拟器运行的会话/程序均与 cardterm 及其开发团队无关。**
+
 ![fastfetch](docs/img/fastfetch.png)
 
 | 4×7 小字体（80×24） | 6×10 默认（53×17） | 8×14 大字体（40×12） |
@@ -26,9 +29,11 @@
 - **USB/蓝牙外接键盘接管**：板载 + 最多 4 个外接并行、标准 US 键位、热插拔。
 - **多窗口**（`Ctrl+Alt+F1~F12`）、回滚/翻页、三档终端大小（80×24 / 53×17 / 40×12）、
   toast 事件通知。
+- **剪贴板粘贴与缓冲区导出**——`Fn+V` / `Super+V` 把剪贴板（OSC 52）内容粘贴到
+  终端；`Fn+Y` / `Super+Y` 把整个缓冲区导出为纯文本文件。
 - **后台会话支持**：把会话和程序挂载至后台运行，退出 cardterm 后可恢复——
   `Fn+A`（外接键盘 `Super+A`）剥离、重开自动接回，剥离期间的输出文本贴回滚动区
-  （纯文本，上限 `[background] buffer_kb`，默认 256KB）。
+  （纯文本，上限 `[background] buffer_kb`，默认 1MB）。
 - **单 config.ini 配置文件**：主题配色方案、初始命令和工作目录、回滚行数、
   窗口数、启动横幅文本等多个配置项。
 - **CJK 字形支持**：中文/日文等 CJK 文本由内置点阵字体渲染。
@@ -49,7 +54,7 @@
 ```bash
 cmake --preset aarch64-cross && cmake --build build -j"$(nproc)"
 bash packaging/build-deb.sh          # → dist/cardterm_<ver>-1_arm64.deb
-sudo dpkg -i dist/cardterm_1.3.0-1_arm64.deb
+sudo dpkg -i dist/cardterm_1.4.3-1_arm64.deb
 ```
 
 安装后 APPLaunch 里出现 **cardterm** 启动项（`/usr/share/APPLaunch/bin/cardterm`），
@@ -115,8 +120,8 @@ lines=2000                   # 少于 100 按 100 计；上限 30000
 hold_ms=2000                 # 手动翻页后保持不跳底时长（ms，上限 60000）
 
 [background]
-buffer_kb=256                # 后台会话恢复时贴回的输出文本上限（16–4096 KB，
-                             #   默认 256，最多存 4MB 历史；纯文本贴回，节省内存）
+buffer_kb=1024               # 后台会话恢复时贴回的输出文本上限（16–4096 KB，
+                             #   默认 1024=1MB，最多存 4MB 历史；纯文本贴回，节省内存）
 
 [text]
 splash=                      # 开屏文本（空 = 不显示；语法见下）

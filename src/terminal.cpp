@@ -501,9 +501,11 @@ struct State {
   std::unique_ptr<uint16_t[]> s_canvas; // 每窗口底图画布（320×170 RGB565，非共享/RAII）
   char      s_osc[8192] = {};          // OSC 载荷缓冲（OSC52 剪贴板 base64 需要较大空间）
   int       s_osc_len = 0;
-  uint32_t s_kkp_flags = 0;            // kitty 键盘协议增强标志
-  uint32_t s_kkp_stack[8] = {};
-  int      s_kkp_sp = 0;
+  // kitty 键盘协议：主/备用屏各自独立的增强标志与栈（规格明文 "Terminals must
+  // maintain separate stacks for the main and alternate screens"——备用屏里的
+  // 编辑器改键模式不得泄漏回主屏）
+  struct Kkp { uint32_t flags = 0; uint32_t stack[8] = {}; int sp = 0; };
+  Kkp      s_kkp_main, s_kkp_alt;
   bool     s_paste = false;            // bracketed paste（CSI ? 2004 h）：粘贴注入包裹 200~/201~
   bool     s_sync = false;             // 同步输出（CSI ? 2026 h）：挂起上屏，解除时一次合帧
   bool     s_dim = false;              // SGR 2 暗淡（写格时烘焙半亮色）
@@ -830,6 +832,9 @@ bool load_image_to_canvas(const char* path, int transparency)
   img.deleteSprite();
   return true;
 }
+
+// 当前屏（主/备用）的 KKP 状态：两屏各自独立（见 State::Kkp 注释）
+static State::Kkp& kkp_cur() { return T->s_alt_active ? T->s_kkp_alt : T->s_kkp_main; }
 
 // 有效前景色：粗体且取自 16 色的 0-7 时改用对应的亮色（fbterm adjustCharAttr 语义）
 uint32_t cur_fg()
@@ -1810,7 +1815,7 @@ static void term_decstr()
   T->s_g0 = 0; T->s_g1 = 0; T->s_so = false;
   T->s_wrap_pending = false;
   T->s_esc_delim = 0;
-  T->s_kkp_flags = 0; T->s_kkp_sp = 0;      // kitty 键盘协议状态一并复位（L6）
+  T->s_kkp_main = State::Kkp(); T->s_kkp_alt = State::Kkp();   // kitty 状态（主/备用屏两套）一并复位（L6）
   T->s_paste = false; T->s_sync = false;    // ?2004/?2026 一并复位（安全阀：防残留同步输出冻屏）
   mark_row(T->s_row);                 // 光标形状/颜色变了：该行整行重合成（内容本身不变）
 }
@@ -1927,22 +1932,23 @@ void csi_exec(const char* body, int len, char fin)
         //   CSI < [n] u          出栈 n 层（默认 1；空栈得 0）
         //   CSI ? u              查询 → CSI ? flags u
         const uint32_t f = (n > 0 && p[0] > 0) ? ((uint32_t)p[0] & 0x1Fu) : 0;
+        State::Kkp& K = kkp_cur();                   // 主/备用屏各自独立
         if (body[0] == '=') {
           const int mode = (n > 1 && p[1] > 0) ? p[1] : 1;
-          if      (mode == 1) T->s_kkp_flags = f;
-          else if (mode == 2) T->s_kkp_flags |= f;
-          else if (mode == 3) T->s_kkp_flags &= ~f;
+          if      (mode == 1) K.flags = f;
+          else if (mode == 2) K.flags |= f;
+          else if (mode == 3) K.flags &= ~f;
         } else if (body[0] == '>') {
-          if (T->s_kkp_sp < (int)(sizeof T->s_kkp_stack / sizeof T->s_kkp_stack[0]))
-            T->s_kkp_stack[T->s_kkp_sp++] = T->s_kkp_flags;
-          T->s_kkp_flags = f;
+          if (K.sp < (int)(sizeof K.stack / sizeof K.stack[0]))
+            K.stack[K.sp++] = K.flags;
+          K.flags = f;
         } else if (body[0] == '<') {
           int cnt = (n > 0 && p[0] > 0) ? p[0] : 1;
           while (cnt-- > 0)
-            T->s_kkp_flags = (T->s_kkp_sp > 0) ? T->s_kkp_stack[--T->s_kkp_sp] : 0;
+            K.flags = (K.sp > 0) ? K.stack[--K.sp] : 0;
         } else {                                        // '?'：查询
           char b[24];
-          int m2 = snprintf(b, sizeof b, "\033[?%uu", (unsigned)T->s_kkp_flags);
+          int m2 = snprintf(b, sizeof b, "\033[?%uu", (unsigned)K.flags);
           if (m2 > 0) reply(b, (size_t)m2);
         }
         break;
@@ -3121,7 +3127,7 @@ State* state_resize(State* s, int font_size)
   ns->s_font_size = font_size;
   ns->s_autowrap = s->s_autowrap;
   ns->s_app_cursor = s->s_app_cursor;
-  ns->s_kkp_flags = s->s_kkp_flags;
+  ns->s_kkp_main = s->s_kkp_main; ns->s_kkp_alt = s->s_kkp_alt;   // kitty 主/备用屏两套状态
   ns->s_writer = s->s_writer;
   ns->s_cursor_vis = s->s_cursor_vis;
   ns->s_cursor_on = s->s_cursor_on;
@@ -3137,8 +3143,6 @@ State* state_resize(State* s, int font_size)
   ns->s_save_bgdef = s->s_save_bgdef; ns->s_save_fgidx = s->s_save_fgidx;
   ns->s_save_bold = s->s_save_bold; ns->s_save_rev = s->s_save_rev;
   ns->s_save_wrp = s->s_save_wrp;
-  memcpy(ns->s_kkp_stack, s->s_kkp_stack, sizeof s->s_kkp_stack);  // kitty 协议栈
-  ns->s_kkp_sp = s->s_kkp_sp;
   ns->s_st = s->s_st;                                              // 跨 chunk 解析器状态
   memcpy(ns->s_csi, s->s_csi, sizeof s->s_csi);
   ns->s_csi_len = s->s_csi_len;
@@ -3769,7 +3773,7 @@ void set_writer(Writer w) { if (T != nullptr) T->s_writer = w; }
 bool app_cursor_keys() { return T->s_app_cursor; }
 
 // kitty 键盘协议当前增强标志（0=未启用；键盘编码据此切换 CSI u 形态）
-uint32_t kkp_flags() { return T->s_kkp_flags; }
+uint32_t kkp_flags() { return kkp_cur().flags; }
 
 // DEC 特殊图形字符集（VT100 ACS）→ ASCII 近似：ncurses 在非 UTF-8 locale 下
 // 用 ESC(0 … ESC(B 输出框线，按 1 格宽画，保证 TUI 布局不错位
@@ -3934,7 +3938,7 @@ static void term_ris()
   T->s_rev = false; T->s_bold = false;
   T->s_g0 = 0; T->s_g1 = 0; T->s_so = false; T->s_wrap_pending = false;
   T->s_esc_delim = 0;
-  T->s_kkp_flags = 0; T->s_kkp_sp = 0;      // kitty 键盘协议状态一并复位（L6）
+  T->s_kkp_main = State::Kkp(); T->s_kkp_alt = State::Kkp();   // kitty 状态（主/备用屏两套）一并复位（L6）
   T->s_paste = false; T->s_sync = false;    // ?2004/?2026 一并复位（安全阀：防残留同步输出冻屏）
   T->s_saved_row = 0; T->s_saved_col = 0;   // 备用屏存档位置
   tabs_reset();

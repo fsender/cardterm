@@ -210,6 +210,15 @@ const Map kStdControls[] = {
   {104,"PgUp"},{109,"PgDn"},
   {103,"Up"},{108,"Dn"},{105,"Lt"},{106,"Rt"},
   {99,"PrSc"},                          // 外接 PrtSc-SysRq：按物理键语义透传（KKP CSI 57361 u）
+  // 外接功能键：按下产生键事件（legacy 静默、KKP 发规格码；名字仅作占位/旧路径匹配）
+  {119,"Paus"},{139,"Menu"},
+  {58,"Caps"},{69,"Num"},{70,"Scrl"},
+  {183,"F13"},{184,"F14"},{185,"F15"},{186,"F16"},{187,"F17"},{188,"F18"},
+  {189,"F19"},{190,"F20"},{191,"F21"},{192,"F22"},{193,"F23"},{194,"F24"},
+  {195,"F25"},{196,"F26"},{197,"F27"},{198,"F28"},{199,"F29"},{200,"F30"},
+  {201,"F31"},{202,"F32"},{203,"F33"},{204,"F34"},{205,"F35"},
+  {113,"Mute"},{114,"Vol-"},{115,"Vol+"},{163,"Next"},{164,"Play"},{165,"Prev"},
+  {166,"Stop"},{167,"Rec"},{168,"Rew"},{208,"FF"},
 };
 
 // 标准布局可打印键的未上档/上档字符（KKP 编码用；false=非打印键）
@@ -645,7 +654,7 @@ void process_external(Dev& d, int slot, const struct input_event& ev)
     return;
   }
   if (code == KEY_LEFTMETA || code == KEY_RIGHTMETA) { d.meta = down; return; }
-  if (code == KEY_CAPSLOCK) return;
+  // Caps 不再整键吞掉：按下产生键事件（legacy 静默 / KKP 报 CSI 57358 u）
 
   // Super(Windows/Meta) 组合键：窗口切换 / 字号 / 关闭（与板载 Fn 快捷键等价）
   if (d.meta) {

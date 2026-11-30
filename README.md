@@ -6,6 +6,11 @@
 direct `/dev/fb0` rendering, PTY, Unicode bitmap fonts, multi-window, scrollback,
 ANSI 16/256/truecolor, kitty keyboard protocol.
 
+**This program is a terminal emulator only. It does not collect any of your
+information, nor does it perform network monitoring or cloud control. Any
+sessions or programs run through this terminal emulator are unrelated to
+cardterm and its development team.**
+
 ![fastfetch](docs/img/fastfetch.png)
 
 | 4×7 small font (80×24) | 6×10 default (53×17) | 8×14 large font (40×12) |
@@ -32,11 +37,14 @@ ANSI 16/256/truecolor, kitty keyboard protocol.
   external keyboards in parallel, standard US layout, hot-pluggable.
 - **Multi-window** (`Ctrl+Alt+F1~F12`), scrollback & paging, three terminal grid
   sizes (80×24 / 53×17 / 40×12), toast notifications.
+- **Clipboard & buffer export** — `Fn+V` / `Super+V` pastes the clipboard (OSC 52)
+  into the terminal; `Fn+Y` / `Super+Y` exports the whole buffer to a plain-text
+  file.
 - **Background session support** — park sessions and programs in the background and
   restore them later, even after cardterm exits: `Fn+A` (external keyboards:
   `Super+A`) detaches; re-opening cardterm re-attaches automatically and pastes back
   the output produced while detached (plain text, up to `[background] buffer_kb`,
-  default 256 KB).
+  default 1 MB).
 - **Single config.ini** — theme/colors, startup command and working directory,
   scrollback lines, window count, startup banner text and more.
 - **CJK glyph support** — CJK text renders from the built-in bitmap fonts.
@@ -55,7 +63,7 @@ Plus: two-stage Esc-hold exit, `Fn+H` quick help, customizable splash text.
 ```bash
 cmake --preset aarch64-cross && cmake --build build -j"$(nproc)"
 bash packaging/build-deb.sh          # → dist/cardterm_<ver>-1_arm64.deb
-sudo dpkg -i dist/cardterm_1.3.0-1_arm64.deb
+sudo dpkg -i dist/cardterm_1.4.3-1_arm64.deb
 ```
 
 A **cardterm** launcher entry appears in APPLaunch (`/usr/share/APPLaunch/bin/cardterm`),
@@ -128,8 +136,8 @@ hold_ms=2000                 # keep a manual scroll position this long (ms) befo
                              #   jumping back to the bottom; capped at 60000
 
 [background]
-buffer_kb=256                # detached-session output buffered for restore (16–4096 KB,
-                             #   default 256; at most 4MB of history; pasted back as plain text)
+buffer_kb=1024               # detached-session output buffered for restore (16–4096 KB,
+                             #   default 1024 = 1MB; at most 4MB of history; pasted back as plain text)
 
 [text]
 splash=                      # splash text (empty = show nothing; syntax below)
