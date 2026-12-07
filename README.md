@@ -63,7 +63,7 @@ Plus: two-stage Esc-hold exit, `Fn+H` quick help, customizable splash text.
 ```bash
 cmake --preset aarch64-cross && cmake --build build -j"$(nproc)"
 bash packaging/build-deb.sh          # → dist/cardterm_<ver>-1_arm64.deb
-sudo dpkg -i dist/cardterm_1.4.3-1_arm64.deb
+sudo dpkg -i dist/cardterm_1.5.0-1_arm64.deb
 ```
 
 A **cardterm** launcher entry appears in APPLaunch (`/usr/share/APPLaunch/bin/cardterm`),

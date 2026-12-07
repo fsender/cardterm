@@ -70,17 +70,25 @@ struct OutQueue {
 
 // 单个终端窗口（12 槽轮换）
 struct Win {
-  bool open = false;                // 有会话在运行
-  bool eof = false;                 // PTY 读到 EOF
-  bool exec_failed = false;         // execvp 失败（命令未启动；与普通退出同规则）
+  // ── 标志位字节（1.5.0：8 个布尔抠进 1 字节位域，结构体零增长）──────
+  // g_wins 为全局数组（零初始化），各复位点显式赋值，位域不带默认值（C++17）。
+  bool open:1;                  // 有会话在运行
+  bool eof:1;                   // PTY 读到 EOF
+  bool exec_failed:1;           // execvp 失败（命令未启动；与普通退出同规则）
+  bool launcher:1;              // 未开窗且显示启动器
+  bool help_shown:1;            // 启动器窗口当前显示帮助页/中文输入帮助页。
+                                //   Ctrl+H 语义判据：起始页=打开帮助页；
+                                //   已在帮助页则什么都不做。缩放/回横幅时清零。
+  bool cursor_reset_pending:1;  // 后台窗口待复位（切到前台时再做，避免污染当前屏）
+  bool adopted:1;               // 重附着接管的会话：child 非亲生（waitpid 不可用，
+                                //   退出检测走 master EOF，补刀按 pgid）
+  bool active:1;                // 曾活跃：自切到本窗至离开间有键盘动作（粘滞到关闭）。
+                                //   0 = 废弃窗口，下次切窗被后台清扫；启动 shell/
+                                //   仅浏览不算活跃；剥离/死亡恢复与键入提交恒为 1。
   int  master = -1;
   pid_t child = 0;
   int  status = 0;
   term::State* ts = nullptr;        // 该窗口的终端状态
-  bool launcher = false;            // 未开窗且显示启动器
-  bool help_shown = false;          // 启动器窗口当前显示帮助页/中文输入帮助页。
-                                    //   Ctrl+H 语义判据：起始页=打开帮助页；
-                                    //   已在帮助页则什么都不做。缩放/回横幅时清零。
   int  font_size = -1;              // 本窗口字号（4/6/8；-1 = 用配置默认）
   std::string line;                 // 启动器输入行
   OutQueue out_key;                 // 出站：按键流（保序）
@@ -88,9 +96,6 @@ struct Win {
   std::string paste;                // Fn+V 粘贴待发缓冲（pump_out 分片限速排空）
   size_t paste_off = 0;             // 粘贴缓冲已写出偏移
   pid_t fg_pgrp = 0;                // 上次观测到的 PTY 前台进程组（回到 shell = TUI 退出 → 复位光标呈现）
-  bool  cursor_reset_pending = false;  // 后台窗口待复位（切到前台时再做，避免污染当前屏）
-  bool  adopted = false;            // 重附着接管的会话：child 非亲生（waitpid 不可用，
-                                    //   退出检测走 master EOF，补刀按 pgid）
 };
 
 Win g_wins[32];
@@ -165,7 +170,7 @@ void out_write(Win& w, OutQueue& q, const char* tag, const char* p, size_t n)
 }
 
 // 按键流：整条按键序列入队（保序；队满时整条丢最旧按键，不切碎序列）
-void feed_key(Win& w, const char* p, size_t n) { out_write(w, w.out_key, "key", p, n); }
+void feed_key(Win& w, const char* p, size_t n) { w.active = true; out_write(w, w.out_key, "key", p, n); }   // 注入 = 活跃（1.5.0）
 
 // 把队列里的字节尽量写入 fd（非阻塞）。返回写出字节数；
 // budget = 本轮剩余字节预算，deadline = 本轮时间上限（now_ms 绝对时刻）。
@@ -538,8 +543,8 @@ bool g_out_progress = false;        // 上一轮出站排空确有字节写出�
 // ── 配置快照（ui.cpp 已 load 过一次；这里取 cfg::current() 的副本）────
 //   用于 [text] splash 自定义文本与 [general] launch 的启动程序名。
 cfg::Config g_conf;
-std::string g_prompt_cmd = "bash";               // 启动器提示行：launch 第一个词（默认 bash）
-std::vector<std::string> g_default_cmd{"bash"};  // launch 分词（提示行显示用；空回车不执行程序）
+std::string g_prompt_cmd = "$SHELL";             // 启动器提示行：launch 第一个词（默认 $SHELL）
+std::vector<std::string> g_default_cmd{"$SHELL"}; // launch 分词（提示行显示用；空回车不执行程序）
 
 // ── tmux 后端（[general] backend=tmux）──────────────────────────────
 // 每个窗口槽位 ↔ 一个 tmux 会话 cardterm_PTY_NN（`tmux -L cardterm` 专用 socket，
@@ -582,8 +587,15 @@ static std::string sh_quote(const std::string& s)   // 单引号包裹（tmux �
 }
 // 后端=tmux 时把启动 argv 包成 tmux create-or-attach；shell 后端原样返回。
 // slot1 = 1 基窗口号（= 会话名 cardterm_PTY_NN 的 NN）。
-static std::vector<std::string> session_argv(const std::vector<std::string>& av, int slot1)
+static std::vector<std::string> session_argv(const std::vector<std::string>& av0, int slot1)
 {
+  std::vector<std::string> av = av0;
+  // $SHELL 关键词展开（1.5.0）：不写死任何 shell 程序名——"shell"/"$SHELL"
+  // 统一解析为 passwd 登录 shell（exec 前展开，覆盖默认命令与手动关键词两条路）。
+  if (!av.empty() && (av[0] == "shell" || av[0] == "$SHELL")) {
+    const std::string sh = cfg::login_shell();
+    if (!sh.empty()) av[0] = sh;
+  }
   if (g_conf.backend != "tmux" || av.empty() || slot1 < 1) return av;
   tmux_conf_ensure();
   std::string cmd;
@@ -832,7 +844,7 @@ void launcher_help()                // help：清屏 + 帮助 + 回到启动器
     h += kGray;   h += desc;
     h += kReset;  h += "\r\n";
   };
-  line("<command>          ", "Run app here (bash/ssh/codex...)");
+  line("<command>          ", "Run app here ($SHELL/ssh/codex...)");
   line("Type \"shell\" here  ", "Run user's default shell");
   line("Ctrl+Alt+F1~F12    ", "Switch terminal window");
   line("Fn+Q               ", "Kill and close current window");
@@ -930,6 +942,7 @@ void launcher_show(int n, bool show_banner = true)   // 初始界面（重建状
   w.ts = term::state_new(win_opt(w));
   if (w.ts == nullptr) { return; }
   w.open = false; w.eof = false; w.master = -1;
+  w.active = false;                             // 新起始页窗口 = 未活跃（1.5.0）
   w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;   // 启动器无 PTY：出站队列必须为空
   w.launcher = true; w.line.clear();
   w.fg_pgrp = 0;
@@ -943,7 +956,7 @@ void launcher_show(int n, bool show_banner = true)   // 初始界面（重建状
 // Fn+H / Super+H：切到下一个"空终端窗口"（无会话/程序、无后台会话的槽位）显示帮助
 // （等同在初始界面输入 help，不显示 banner）。当前窗口是唯一空窗时就地显示；
 // 所有窗口都有会话/程序时什么都不做。
-void switch_to(int n, bool toast, bool banner);   // 前置声明（定义见下）
+void switch_to(int n, bool toast = true, bool banner = true, bool auto_launch = false);   // 前置声明（定义见下）
 void show_help_in_empty_window()
 {
   // 后台会话一次枚举（rc211/M6）：原逐槽 popen("tmux has-session") 在多窗占位时
@@ -1036,6 +1049,7 @@ void launcher_enter(Win& w)
     launcher_prompt();
     return;
   }
+  w.active = true;                      // 键入命令+回车 = 活跃（1.5.0，不论运行结果）
   if (resolve_executable(av[0]) == nullptr) {   // 程序不可执行：关窗后提示（带切换目标）
     const int bad = g_cur + 1;
     close_current();                             // 关窗（若是最后一个 -> 置退出标志）
@@ -1302,6 +1316,7 @@ void change_font(int dir)           // FN+U(-1) / FN+I(+1)：本窗口字号循�
   w.font_size = kSizes[idx];
 
   if (w.open) {
+    w.active = true;                            // 缩放 = 活跃（1.5.0；未开程序的窗口恒 0）
     const int old_c = term::kCols, old_r = term::kRows;   // 缩放前网格（开屏尺寸字段原值）
     term::fill_bg();                                     // ① 先整屏填背景（防 rewrap 后右侧/下方残影）
     if (w.ts != nullptr) w.ts = term::state_resize(w.ts, w.font_size);  // ② rewrap（较慢：颜色压缩/解压）
@@ -1334,6 +1349,93 @@ void change_font(int dir)           // FN+U(-1) / FN+I(+1)：本窗口字号循�
   }
 }
 
+// ── 最近打开窗口队列（1.5.0）────────────────────────────────────────
+// 初始 = 0..win_count-1（对应 PTY 1..N）；访问（切换/落点）提到最前；
+// 关闭/会话消失移到最后（编号保留，重开再提前）；关窗跳转目标 = 队首。
+// 全部按 g_win_count 构造，窗口数配置 ≠12 时同样成立。
+static std::vector<int> g_mruq;
+
+static void mru_init()
+{
+  g_mruq.clear();
+  for (int i = 0; i < g_win_count; i++) g_mruq.push_back(i);
+}
+
+static void mru_touch(int n)                  // 访问：提到最前
+{
+  if (n < 0 || n >= g_win_count) return;
+  for (size_t i = 0; i < g_mruq.size(); i++)
+    if (g_mruq[i] == n) { g_mruq.erase(g_mruq.begin() + (long)i); break; }
+  g_mruq.insert(g_mruq.begin(), n);
+}
+
+static void mru_close(int n)                  // 关闭/消失：移到最后
+{
+  if (n < 0 || n >= g_win_count) return;
+  for (size_t i = 0; i < g_mruq.size(); i++)
+    if (g_mruq[i] == n) { g_mruq.erase(g_mruq.begin() + (long)i); break; }
+  g_mruq.push_back(n);
+}
+
+static int mru_front()                        // 最近打开的窗口（队首）
+{
+  return g_mruq.empty() ? -1 : g_mruq.front();
+}
+
+// 除 exclude 外还有没有程序在跑的窗口（末窗关闭/退出语义判定）
+static bool any_open_except(int exclude)
+{
+  for (int i = 0; i < g_win_count; i++)
+    if (i != exclude && g_wins[i].open) return true;
+  return false;
+}
+
+// 后台静默关窗（1.5.0 废弃窗口清扫用）：杀程序、释放状态、复位结构体；
+// 不弹 toast、不动当前屏、不触发跳转。
+static void quiet_close(int n)
+{
+  if (n < 0 || n >= g_win_count) return;
+  Win& w = g_wins[n];
+  if (w.open) {
+    if (w.child > 0) {
+      kill(-w.child, SIGHUP);
+      for (int k = 0; k < 20; k++) {
+        if (waitpid(w.child, &w.status, WNOHANG) != 0) break;
+        usleep(50000);
+      }
+      if (w.child > 0 && waitpid(w.child, &w.status, WNOHANG) == 0) {
+        kill(-w.child, SIGKILL);
+        waitpid(w.child, &w.status, 0);
+      } else if (w.adopted && w.child > 0 && kill(-w.child, 0) == 0) {
+        kill(-w.child, SIGKILL);
+      }
+    }
+    if (w.master >= 0) close(w.master);
+    w.master = -1;
+  }
+  w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;
+  if (w.ts != nullptr) { term::state_free(w.ts); w.ts = nullptr; }
+  w.open = false; w.eof = false; w.exec_failed = false; w.adopted = false;
+  w.launcher = false; w.help_shown = false; w.line.clear();
+  w.fg_pgrp = 0; w.cursor_reset_pending = false;
+  w.child = 0; w.active = false;
+  mru_close(n);                                 // 关闭 → 队列置尾（同关窗语义）
+}
+
+// 非活跃窗口清扫（1.5.0）：**只扫最近打开队列的第 3 位及以后**——队首=当前窗、
+// 队首第二=上个窗，均保活（切换前后两窗；关窗跳转时还保护"上上次访问"的窗口）。
+// 曾活跃位 = 0 的窗口后台关闭（含程序）；纯槽位（ts 空且无程序，含剥离会话、
+// 死亡记录）不动——它们是"已保活"状态，恢复时恒为活跃。
+static void gcr_sweep()
+{
+  for (size_t k = 2; k < g_mruq.size(); k++) {
+    Win& w = g_wins[g_mruq[k]];
+    if (w.active) continue;
+    if (w.ts == nullptr && !w.open) continue;
+    quiet_close(g_mruq[k]);
+  }
+}
+
 void close_current()                // FN+Q：关闭当前终端（类似关闭标签页）
 {
   Win& w = g_wins[g_cur];
@@ -1357,17 +1459,16 @@ void close_current()                // FN+Q：关闭当前终端（类似关闭�
     if (w.master >= 0) close(w.master);
     w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;   // 出站队列随窗口关闭释放
     w.master = -1; w.open = false; w.eof = false; w.child = 0;
+    w.active = false;                           // 关窗 = 复位（1.5.0）
   }
   w.launcher = false; w.line.clear();
   g_master = -1;
 
-  int nxt = -1;                     // 切到下一个仍开着的窗口
-  for (int k = 1; k < g_win_count; k++) {
-    int i = (g_cur + k) % g_win_count;
-    if (g_wins[i].open) { nxt = i; break; }
-  }
+  mru_close(closed_win);                 // 关闭：编号移到队列最后
+  int nxt = any_open_except(closed_win) ? mru_front() : -1;   // 打开最近打开的（队首）
   if (nxt >= 0) {
     g_cur = nxt;
+    mru_touch(nxt);
     g_wins[nxt].launcher = false;
     term::fill_bg();                 // 切窗：先填背景/背景图清屏，再显示新窗口内容
     use_win(nxt);
@@ -1379,6 +1480,7 @@ void close_current()                // FN+Q：关闭当前终端（类似关闭�
       snprintf(tb, sizeof tb, "PTY %02d closed. Now PTY %02d", closed_win + 1, g_cur + 1);
       term::toast(tb);
     }
+    gcr_sweep();
   } else {
     // 没有其它打开的窗口：按"关闭最后一个标签页"语义退出程序（不回启动页）
     if (was_open) {                  // req 3：全屏倒计时提示（复用 req 2 的提示框）
@@ -1431,13 +1533,11 @@ void detach_current()
   w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;
   w.launcher = false; w.line.clear();
 
-  int nxt = -1;                     // 切到下一个仍开着的窗口（同 close_current 语义）
-  for (int k = 1; k < g_win_count; k++) {
-    int i = (g_cur + k) % g_win_count;
-    if (g_wins[i].open) { nxt = i; break; }
-  }
+  mru_close(g_cur);                      // 剥离：编号移到队列最后（同 close_current）
+  int nxt = any_open_except(g_cur) ? mru_front() : -1;   // 打开最近打开的（队首）
   if (nxt >= 0) {
     g_cur = nxt;
+    mru_touch(nxt);
     g_wins[nxt].launcher = false;
     term::fill_bg();
     use_win(nxt);
@@ -1447,6 +1547,7 @@ void detach_current()
     char tb[64];
     snprintf(tb, sizeof tb, "Detached PTY %02d. Now PTY %02d", slot1, g_cur + 1);
     term::toast(tb);
+    gcr_sweep();
   } else {
     char tb[48];
     snprintf(tb, sizeof tb, "Detached PTY %02d.", slot1);
@@ -1465,6 +1566,74 @@ int status_code(int st)
 // 重附着：收回被剥离会话（req 6/7/8 共用）。贴回纯文本历史（≤buffer_kb，
 // 无颜色）→ 重建窗口状态 → TIOCSWINSZ（内核自动 SIGWINCH → 全屏 TUI 重绘）。
 // 成功后窗口成为 adopted（child 非亲生：退出检测走 master EOF）。
+// ── 切窗自动启动（Fn+W/E、超级+W/E、Ctrl+Alt+F1~F12 且未按 Shift）────────
+// 目标窗口"尚未初始化（无程序运行）"时自动启动命令；优先级同启动语义：
+// 命令行传入（cardterm <cmd>）> config [general] launch=（ui.cpp 合成进 first_cmd），
+// 两者皆空 = 纯切窗不启动。Shift+上述切窗键 = 切空终端（起始页）。
+// 帮助页（Fn+H）、关窗跳转、程序退出跳转等其他入口保持现状，不自动启动。
+static std::vector<std::string> g_first_cmd;   // run() 注入（命令行 ?? launch=）
+
+// 在窗口 n 启动 av（含窗口记账）；spawn/exec 失败清场返回 false。
+static bool spawn_into(int n, const std::vector<std::string>& av)
+{
+  Win& w = g_wins[n];
+  int master = -1;
+  bool ef = false;
+  pid_t pid = spawn(session_argv(av, n + 1), &master, &ef);
+  if (pid < 0 || ef) {
+    if (master >= 0) close(master);
+    if (pid > 0) { kill(-pid, SIGHUP); waitpid(pid, nullptr, 0); }
+    return false;
+  }
+  w.open = true; w.eof = false; w.exec_failed = false; w.launcher = false;
+  w.master = master; w.child = pid; w.status = 0; w.adopted = false;
+  w.fg_pgrp = 0;
+  g_master = master;
+  return true;
+}
+
+// 自动启动整窗流程：重建状态 + 开屏文本 + [回显行] + 启动命令（呈现同启动）。
+static bool auto_shell(int n, bool toast)
+{
+  if (g_first_cmd.empty()) return false;
+  Win& w = g_wins[n];
+  if (w.font_size < 0) w.font_size = g_opt.font_size;
+  if (w.ts != nullptr) term::state_free(w.ts);
+  w.ts = term::state_new(win_opt(w));
+  if (w.ts == nullptr) return false;
+  w.open = false; w.eof = false; w.exec_failed = false;
+  w.active = false;                             // 自动启动 shell ≠ 注入：未活跃（1.5.0）
+  w.master = -1; w.child = 0; w.adopted = false;
+  w.launcher = true; w.line.clear();
+  w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;
+  w.fg_pgrp = 0; w.cursor_reset_pending = false;
+  g_cur = n;
+  use_win(n);
+  term::reset_cursor_style();
+  term::fill_bg();
+  splash_show(n);
+  if (g_conf.launch.empty()) {            // 仅命令行参数直启才回显（同启动语义）
+    launcher_prompt();
+    std::string joined;
+    for (size_t i = 0; i < g_first_cmd.size(); i++) {
+      if (i) joined += ' ';
+      joined += g_first_cmd[i];
+    }
+    term::write(joined.c_str(), joined.size());
+    term::write("\r\n", 2);
+  }
+  term::present();                            // ① 欢迎信息先上屏
+  if (toast) {                                // ② toast 与欢迎同帧可见
+    char tb[48];
+    snprintf(tb, sizeof tb, "Switched to PTY %02d", n + 1);
+    term::toast(tb);
+    term::present();
+  }
+  if (!spawn_into(n, g_first_cmd)) return false;   // ③ 然后才启动 shell
+  term::present();
+  return true;
+}
+
 bool attach_parked(int n)
 {
   Win& w = g_wins[n];
@@ -1476,13 +1645,18 @@ bool attach_parked(int n)
   w.ts = term::state_new(win_opt(w));
   if (w.ts == nullptr) { close(tk.master); return false; }
   w.open = true; w.eof = false; w.exec_failed = false; w.launcher = false;
+  w.active = true;                              // 剥离会话恢复 = 活跃（1.5.0）
   w.master = tk.master; w.child = tk.child; w.adopted = true;
   w.fg_pgrp = 0; w.cursor_reset_pending = false; w.line.clear();
   w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;
   g_cur = n;
   use_win(n);
   term::reset_cursor_style();
-  if (!tk.hist.empty()) term::write(tk.hist.data(), tk.hist.size());   // 贴回历史文本
+  // 贴回历史文本：掐掉尾部换行/空行——① 末行是 shell 提示符时光标停在提示符尾，
+  // 与程序的光标锚点一致（SIGWINCH 重绘不跑位）；② capture-pane 的面板空行不顶屏。
+  std::string hist = std::move(tk.hist);
+  while (!hist.empty() && (hist.back() == '\n' || hist.back() == '\r')) hist.pop_back();
+  if (!hist.empty()) term::write(hist.data(), hist.size());   // 贴回历史文本
   // PTY 尺寸必须同步到【当前窗口的网格】，而不是剥离时的旧尺寸：若剥离时是
   // 40×12、恢复到 53×17 窗口却把 PTY 设回 40×12，程序仍按 40 列折行/重绘，
   // readline 会覆盖行首（实测 bug：输入到第 40 列不换行而是压掉提示符）。
@@ -1510,9 +1684,9 @@ bool attach_parked(int n)
     usleep(150000);                 // 等 TUI 处理第一个 SIGWINCH 并全量重绘
     ioctl(w.master, TIOCSWINSZ, &ws);
   }
-  // Q3/Q4：附着后发送"重绘命令"（Ctrl+L = 0x0C，nano/less/vim/多数 TUI 的
-  // 强制重绘键）触发程序重新绘制；bash 等会清屏重显提示符，历史仍在滚动区。
-  feed_key(w, "\f", 1);
+  // 不发 Ctrl+L（1.5.0 起）：清屏序列（ED2）会把刚贴回的历史连屏抹掉且不进滚动区，
+  // 后台输出因此"丢失"。历史保持可见（与死亡记录路径的回显一致）；TUI 重绘由上方
+  // ±1 行尺寸抖动的 SIGWINCH 双触发保证（原 Q3/Q4 场景覆盖）。
   term::invalidate();
   term::present();
   return true;
@@ -1520,8 +1694,9 @@ bool attach_parked(int n)
 
 // Q6 降级：切换/启动到"已剥离但程序已退出"的槽位——贴回输出文本（滚动区）
 // → 其后显示起始页面文本 → toast `Background PTY NN exited with X`（消费死亡记录）。
-// 返回 false = 无死亡记录。
-bool attach_dead(int n)
+// 返回 false = 无死亡记录。auto_too：切窗自动启动路径——记录下方直接起 shell
+// （不丢记录、不显示起始页提示符）；其他入口（启动扫描等）保持现状。
+bool attach_dead(int n, bool auto_too = false)
 {
   Win& w = g_wins[n];
   std::string hist;
@@ -1532,6 +1707,7 @@ bool attach_dead(int n)
   w.ts = term::state_new(win_opt(w));
   if (w.ts == nullptr) return false;
   w.open = false; w.eof = false; w.exec_failed = false;
+  w.active = true;                              // 死亡会话恢复 = 活跃（1.5.0：记录值得保活）
   w.master = -1; w.child = 0; w.adopted = false;
   w.launcher = true; w.line.clear();
   w.out_key.clear(); w.out_reply.clear(); w.paste.clear(); w.paste_off = 0;
@@ -1540,8 +1716,25 @@ bool attach_dead(int n)
   use_win(n);
   term::reset_cursor_style();
   term::fill_bg();
+  while (!hist.empty() && (hist.back() == '\n' || hist.back() == '\r')) hist.pop_back();
   if (!hist.empty()) term::write(hist.data(), hist.size());   // ① 输出文本（滚动区）
-  launcher_banner(n);                                          // ② 起始页面文本 + 提示符
+  if (auto_too && !g_first_cmd.empty()) {
+    // ②' 自动启动：记录下方起 shell——**不重建 state**（spawn_into 的 native 分支
+    //    会 state_new 清屏把记录抹掉，违反"记录保留、shell 在其下方"口径）
+    int master = -1;
+    pid_t pid = spawn(session_argv(g_first_cmd, n + 1), &master, nullptr);
+    if (pid > 0) {
+      w.open = true; w.eof = false; w.exec_failed = false;
+      w.adopted = false; w.child = pid; w.master = master;
+      w.status = 0;
+      w.launcher = false;
+      w.active = true;                        // 恢复恒活跃（q3）
+      return true;
+    }
+    launcher_banner(n);
+  } else {
+    launcher_banner(n);                                          // ② 起始页面文本 + 提示符
+  }
   term::invalidate();
   term::present();
   char tb[64];
@@ -1570,6 +1763,7 @@ static bool tmux_reattach(int n)
   pid_t pid = spawn(session_argv(g_default_cmd, n + 1), &master, &ef);
   if (pid < 0) return false;
   w.open = true; w.launcher = false; w.eof = false;
+  w.active = true;                              // tmux 托管会话恢复 = 活跃（1.5.0）
   w.master = master; w.child = pid; w.exec_failed = ef; w.adopted = false;
   w.fg_pgrp = 0; w.cursor_reset_pending = false;
   g_master = master;
@@ -1577,9 +1771,10 @@ static bool tmux_reattach(int n)
   return true;
 }
 
-void switch_to(int n, bool toast = true, bool banner = true)   // Ctrl+Alt+F1~F12 目标
+void switch_to(int n, bool toast, bool banner, bool auto_launch)   // Ctrl+Alt+F1~F12 目标
 {
   if (n < 0 || n >= g_win_count || n == g_cur) return;
+  mru_touch(n);                     // 访问顺序（关窗后回"上次访问"用）
   ime::cancel();                    // 组词状态随切窗收尾（1.3.0-rc003）
   Win& old = g_wins[g_cur];
   if (!old.open) {                  // 点4：启动器下切窗 = 丢弃原窗口
@@ -1607,6 +1802,7 @@ void switch_to(int n, bool toast = true, bool banner = true)   // Ctrl+Alt+F1~F1
         snprintf(tb, sizeof tb, "Attached PTY %02d", n + 1);
         term::toast(tb);
       }
+      gcr_sweep();
       return;
     }
     if (g_conf.backend == "tmux" && tmux_reattach(n)) {   // 非 bgtask 剥离 = tmux 托管：新 client 重附着
@@ -1615,11 +1811,17 @@ void switch_to(int n, bool toast = true, bool banner = true)   // Ctrl+Alt+F1~F1
         snprintf(tb, sizeof tb, "Attached PTY %02d", n + 1);
         term::toast(tb);
       }
+      gcr_sweep();
       return;
     }
     launcher_show(n, banner);       // 附着失败（守护进程/tmux 异常）：退化为初始界面
-  } else if (attach_dead(n)) {
-    return;                          // Q6：死亡记录已展示并自带专用 toast
+  } else if (attach_dead(n, auto_launch)) {
+    gcr_sweep();
+    return;                          // Q6：死亡记录已展示并自带专用 toast（auto_launch：记录下直接起 shell）
+  } else if (auto_launch && auto_shell(n, toast)) {
+    // 切窗自动启动：欢迎信息+toast 先上屏，然后才启动 shell（toast 已在内处理）
+    gcr_sweep();
+    return;
   } else {
     launcher_show(n, banner);       // 点3：非活跃窗口 → 初始界面（banner=false：Fn+H 帮助路径）
   }
@@ -1628,6 +1830,7 @@ void switch_to(int n, bool toast = true, bool banner = true)   // Ctrl+Alt+F1~F1
     snprintf(tb, sizeof tb, "Switched to PTY %02d", n + 1);
     term::toast(tb);
   }
+  gcr_sweep();
 }
 
 void kill_all();                // 前置声明（exec failed 直接退出时用）
@@ -1665,6 +1868,7 @@ static void do_paste()
 {
   Win& w = g_wins[g_cur];
   if (!w.open || w.master < 0) return;
+  w.active = true;                                  // 粘贴注入 = 活跃（1.5.0）
   std::string data = term::clipboard_text();
   if (data.empty()) { term::toast("Clipboard empty"); return; }
   constexpr size_t kPasteMax = 256 * 1024;          // 粘贴上限：防超大剪贴板吃内存
@@ -1759,8 +1963,9 @@ bool check_exits(int* rc)
     // 事件通知：窗口（含后台窗口）的程序退出 —— 先切到可见窗口再弹 toast
     char tb[96];
     if (i == g_cur) {
-      int nxt = first_open();
-      if (nxt >= 0) {                  // 当前窗程序结束：切到仍打开的窗口并提示
+      mru_close(i);                        // 会话消失：编号移到队列最后
+      int nxt = any_open_except(i) ? mru_front() : -1;   // 打开最近打开的（队首）
+      if (nxt >= 0) {                  // 当前窗程序结束：切到仍打开的窗口并提示（队首优先）
         switch_to(nxt);
         snprintf(tb, sizeof tb, "PTY %02d exited with %d. Now PTY %02d",
                  i + 1, code, g_cur + 1);
@@ -1783,6 +1988,7 @@ bool check_exits(int* rc)
     term::toast(tb);
     // 后台窗退出：静默关闭并立即释放终端状态（屏缓冲/回滚随窗释放）
     if (w.ts != nullptr) { term::state_free(w.ts); w.ts = nullptr; }
+    mru_close(i);                        // 槽位消失：编号移到队列最后
   }
   return false;
 }
@@ -1818,16 +2024,18 @@ int run(const std::vector<std::string>& first_cmd, const term::Options& opt)
   g_opt = opt;
   g_unicode = opt.unicode;
   // 配置快照：ui.cpp 已 cfg::load() 过（cfg::current() 为那次解析结果）。
-  // 启动器底部提示行显示 [general] launch 的第一个词（默认 bash）；
+  // 启动器底部提示行显示 [general] launch 的第一个词（默认 $SHELL）；
   // launch 分词（提示行显示用；$SHELL 关键词在执行时解析为 passwd 登录 shell）。
   g_conf = cfg::current();
   g_win_count = g_conf.windows;          // 槽位数（[general] windows；config 已钳位 2–32）
   if (g_win_count < 2) g_win_count = 2;
   if (g_win_count > 32) g_win_count = 32;
+  mru_init();                            // 最近打开窗口队列：初始 0..win_count-1
   ime::set_prefs(g_conf.ime_enabled, g_conf.ime_script,
                  g_conf.ime_custom_symbols);
+  g_first_cmd = first_cmd;               // 切窗自动启动命令源（命令行 ?? launch=，ui.cpp 合成）
   g_default_cmd = split_words(g_conf.launch);
-  if (g_default_cmd.empty()) g_default_cmd.push_back("bash");
+  if (g_default_cmd.empty()) g_default_cmd.push_back("/bin/sh");   // 末级兜底（优先级链）
   g_prompt_cmd = g_default_cmd.front();
   std::string t;
   kbd::KeyEvent kev;
@@ -1877,7 +2085,7 @@ int run(const std::vector<std::string>& first_cmd, const term::Options& opt)
     }
   } else if (dead_slot >= 0) {
     g_cur = dead_slot;
-    if (!attach_dead(dead_slot)) launcher_show(dead_slot);   // 自带专用 toast
+    if (!attach_dead(dead_slot, true)) launcher_show(dead_slot);   // 自带专用 toast；记录下自动起 shell（Q2 口径）
   } else if (!first_cmd.empty()) {          // cardterm <cmd>：窗口 1 直接开会话
     Win& w = g_wins[0];
     w.font_size = opt.font_size;
@@ -1900,6 +2108,7 @@ int run(const std::vector<std::string>& first_cmd, const term::Options& opt)
       term::write(joined.c_str(), joined.size());        // 命令文本（默认前景色，同启动器回显）
       term::write("\r\n", 2);
     }
+    term::present();                             // 欢迎信息先上屏，随后再启动程序（1.5.0）
     int master = -1;
     bool ef = false;
     pid_t pid = spawn(session_argv(first_cmd, 1), &master, &ef);
@@ -1922,6 +2131,7 @@ int run(const std::vector<std::string>& first_cmd, const term::Options& opt)
   }
 
   ime_ui::attach();                            // 拼音叠加层（1.3.0-rc003）：每帧补画
+  mru_touch(g_cur);                            // MRU 初始：启动落点即最近访问
 
   for (;;) {
     if (hw::exit_requested()) return 0;      // SIGINT/SIGTERM/SIGHUP：交给 atexit 还原显示
@@ -1971,8 +2181,10 @@ int run(const std::vector<std::string>& first_cmd, const term::Options& opt)
         if (ime::composing() && cmd != kbd::Cmd::ImeToggle) break;
         term::view_follow();                       // FN 组合 = 翻页以外的键 → 跳底
         if (cmd == kbd::Cmd::Close) { close_current(); if (g_quit_after_close) return 0; }
-        else if (cmd == kbd::Cmd::PrevWin) switch_to((g_cur + g_win_count - 1) % g_win_count);
-        else if (cmd == kbd::Cmd::NextWin) switch_to((g_cur + 1) % g_win_count);
+        else if (cmd == kbd::Cmd::PrevWin)   // Shift+Fn/超级+W = 切空终端（不自动启动）
+          switch_to((g_cur + g_win_count - 1) % g_win_count, true, true, (kev.mods & 1) == 0);
+        else if (cmd == kbd::Cmd::NextWin)   // Shift+Fn/超级+E = 切空终端（不自动启动）
+          switch_to((g_cur + 1) % g_win_count, true, true, (kev.mods & 1) == 0);
         else if (cmd == kbd::Cmd::FontDown) change_font(-1);
         else if (cmd == kbd::Cmd::FontUp)   change_font(+1);
         else if (cmd == kbd::Cmd::ShowHelp) show_help_in_empty_window();
@@ -1982,16 +2194,7 @@ int run(const std::vector<std::string>& first_cmd, const term::Options& opt)
           detach_current();                       // Fn+A / Super+A：剥离到后台
           if (g_quit_after_close) return 0;       // 剥离末窗：倒计时已结束，退出
         }
-        else if ((int)cmd >= (int)kbd::Cmd::Win1 && (int)cmd <= (int)kbd::Cmd::Win12) {
-          const int slot = (int)cmd - (int)kbd::Cmd::Win1;   // Super+F1~F12
-          if (slot < g_win_count) switch_to(slot);
-          else {
-            // 目标槽位超出配置的窗口数：提示后不做任何事（见 config [general] windows）
-            char tb[64];
-            snprintf(tb, sizeof tb, "Max PTY is %02d. Edit config.ini.", g_win_count);
-            term::toast(tb);
-          }
-        }
+        // Super+F1~F12 不再切窗（Cmd::Win1..Win12 已移除）：按 kitty 语义透传终端
         // Fn+空格 / Super+空格：切换中/英输入法（1.3.0-rc003 起真实切换组词引擎）
         //   进入中文模式 = 动态加载 rime 引擎+词典（首次部署单 schema，用后不释放）；
         //   引擎/数据未安装 → 提示；中文模式下再按 = 切回英文。
@@ -2056,10 +2259,12 @@ int run(const std::vector<std::string>& first_cmd, const term::Options& opt)
           if (!paging) term::view_follow();
         }
         // ── Ctrl+Alt+F1~F12：切换窗口（仅按下/重复触发）──────────
-        if (kev.ev != 3 && (kev.mods & 6) == 6 && t.size() >= 2 && t[0] == 'F') {
+        //   带 Super 时不拦截（Super+F* 按 kitty 语义透传终端）。
+        //   独占键盘（EVIOCGRAB）下拦下此组合，避免与 Linux 控制台切换冲突。
+        if (kev.ev != 3 && (kev.mods & 14) == 6 && t.size() >= 2 && t[0] == 'F') {
           int n = atoi(t.c_str() + 1);
           if (n >= 1 && n <= 12) {
-            if (n <= g_win_count) switch_to(n - 1);
+            if (n <= g_win_count) switch_to(n - 1, true, true, (kev.mods & 1) == 0);   // Shift+Ctrl+Alt+F* = 切空终端
             else {
               // 目标槽位超出配置的窗口数：提示后不做任何事
               char tb[64];

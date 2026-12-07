@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 # build-deb.sh — 把 cardterm 打包为 APPLaunch 启动项应用 (.deb)
 #
 # 前置: cmake --preset aarch64-cross && cmake --build build   (Release 分发线;

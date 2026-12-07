@@ -1850,7 +1850,7 @@ void csi_exec(const char* body, int len, char fin)
 
   // 私有前缀守卫（? > = <）：私有形态不是对应的 ANSI 语义，不能丢掉前缀按参数执行。
   //   SGR('m')：xterm 的 CSI > Ps;Ps m 是 modifyOtherKeys，曾被误当 SGR 4;1（下划线+粗体，
-  //   fish 每个提示符都发）；
+  //   某些交互式 shell 每个提示符都发）；
   //   移动/擦除/编辑/定位/DECSTBM/CBT/DECSC 等纯参数终符：未知私有形态直接忽略；
   //   ED/EL('J'/'K') 的 '?' 形态 = DECSED/DECSEL：无受保护单元，与 ED/EL 等价（DA1 位 6），保留；
   //   'h'/'l'/'u'/'c'/'q'/'n'/'p' 分支各自按 body[0] 处理私有前缀，此处不动。
@@ -1887,7 +1887,7 @@ void csi_exec(const char* body, int len, char fin)
       if (n == 0 || p[0] == 0) {
         // ED0 光标→屏尾：光标行只清光标列到行尾；以下各行必须整行清（x0=0）。
         // 曾用 clear_region(row, col, kRows, kCols) 一把梭——下方各行被从 col 起
-        // 清，行首段残留（fish 补全菜单退格后残影 bug 的根因）。
+        // 清，行首段残留（交互式 shell 补全菜单退格后残影 bug 的根因）。
         clear_region(T->s_row, T->s_col, T->s_row + 1, kCols);
         if (T->s_row + 1 < kRows) clear_region(T->s_row + 1, 0, kRows, kCols);
       }

@@ -587,7 +587,7 @@ bool primary_is_standard(uint32_t bustype, const std::string& name, bool explici
 
 uint8_t dev_mods_mask(const Dev& d)
 {
-  return (uint8_t)((d.shift ? 1 : 0) | (d.alt ? 2 : 0) | (d.ctrl ? 4 : 0));
+  return (uint8_t)((d.shift ? 1 : 0) | (d.alt ? 2 : 0) | (d.ctrl ? 4 : 0) | (d.meta ? 8 : 0));
 }
 
 // 设备已在打开列表中？（按 st_rdev 去重，path/symlink 不同也算同一物理设备）
@@ -672,23 +672,24 @@ void process_external(Dev& d, int slot, const struct input_event& ev)
         case KEY_V:                 c = Cmd::Paste;    break;   // Super+V=粘贴剪贴板
         case KEY_Y:                 c = Cmd::Export;   break;   // Super+Y=导出缓冲区
         case KEY_J:                 return;                     // Super+J 保留：无效果
-        default:
-          if (code >= KEY_F1 && code <= KEY_F10)
-            c = (Cmd)((int)Cmd::Win1 + (code - KEY_F1));
-          else if (code == KEY_F11) c = Cmd::Win11;
-          else if (code == KEY_F12) c = Cmd::Win12;
-          break;
+        default: break;   // 其余键（含 F1~F12）不切窗：按 kitty 语义带 Super 修饰透传给终端
       }
-      if (c != Cmd::None) { push(Item::Cmd, std::to_string((int)c)); return; }
+      if (c != Cmd::None) {
+        KeyEvent k;
+        k.code = code; k.ev = 1;
+        k.mods = d.shift ? 1 : 0;      // Shift 位取本外接设备状态（mod_effective 是板载源）
+        if ((k.mods & 1) && (c == Cmd::PrevWin || c == Cmd::NextWin)) consume_one_shot();
+        push(Item::Cmd, std::to_string((int)c), k);
+        return;
+      }
     } else {
-      // 松开也不透传给 PTY（避免组合键在应用里产生多余字符/转义）
+      // 松开也不透传给 PTY（避免组合键在应用里产生多余字符/转义）；
+      // F1~F12 等未占用键的松开放行（Super+F* 按 kitty 语义透传，事件上报需要松开）
       switch (code) {
         case KEY_LEFT: case KEY_RIGHT: case KEY_UP: case KEY_DOWN:
         case KEY_W: case KEY_E: case KEY_U: case KEY_I: case KEY_Q:
         case KEY_A: case KEY_H: case KEY_SPACE: case KEY_V:
         case KEY_Y: case KEY_J:
-        case KEY_F1: case KEY_F2: case KEY_F3: case KEY_F4: case KEY_F5: case KEY_F6:
-        case KEY_F7: case KEY_F8: case KEY_F9: case KEY_F10: case KEY_F11: case KEY_F12:
           return;
         default: break;
       }
@@ -817,7 +818,7 @@ void scan_external()
   closedir(dir);
 }
 
-// 修饰原始位掩码：shift=1 alt=2 ctrl=4（编码 xterm/kitty 值时 +1）
+// 修饰原始位掩码：shift=1 alt=2 ctrl=4 super=8（编码 xterm/kitty 值时 +1）
 uint8_t mods_mask(bool shift)
 {
   return (uint8_t)((shift ? 1 : 0) | (g_alt ? 2 : 0) | (g_ctrl ? 4 : 0));
@@ -1076,7 +1077,13 @@ void process(const struct input_event& ev)
       default: break;
     }
     if (c != Cmd::None) {
-      if (val == 1) push(Item::Cmd, std::to_string((int)c));
+      if (val == 1) {
+        KeyEvent k;
+        k.code = code; k.ev = 1;
+        k.mods = mod_effective(kModShift) ? 1 : 0;   // Shift+Fn+W/E = 切空终端
+        if ((k.mods & 1) && (c == Cmd::PrevWin || c == Cmd::NextWin)) consume_one_shot();
+        push(Item::Cmd, std::to_string((int)c), k);
+      }
       return;                                 // 不产生文本、不自动重发
     }
   }
@@ -1405,6 +1412,7 @@ Poll poll(int timeout_ms, std::string& echo, KeyEvent* kev, Cmd* cmd)
   if (it.kind == Item::Mod) { echo = std::move(it.text); return Poll::Mod; }
   if (it.kind == Item::Cmd) {
     if (cmd != nullptr) *cmd = (Cmd)atoi(it.text.c_str());
+    if (kev != nullptr) *kev = it.kev;   // 携带 Shift 位（Shift+切窗 = 切空终端）
     return Poll::Cmd;
   }
   echo = std::move(it.text);

@@ -50,7 +50,8 @@ int ui(const std::vector<std::string>& args)
     lgfx::delay(2000);
     return 1;
   }
-  // config.ini [general] launch=<cmd>：无参数启动时运行默认命令
+  // 启动命令优先级链（1.5.0）：命令行传入 > 配置 [general] launch=（backend 项）> /bin/sh。
+  // $SHELL / shell 关键词（单命令词）→ 用户默认登录 shell（读 /etc/passwd）。
   std::vector<std::string> first = args;
   if (first.empty() && !conf.launch.empty()) {
     std::string cur;
@@ -59,10 +60,10 @@ int ui(const std::vector<std::string>& args)
       else cur += c;
     }
     if (!cur.empty()) first.push_back(cur);
-    // 关键词 $SHELL / shell（单命令词）→ 用户默认登录 shell（读 /etc/passwd）
     if (first.size() == 1 && (first[0] == "$SHELL" || first[0] == "shell"))
       first[0] = cfg::login_shell();
   }
+  if (first.empty()) first.push_back("/bin/sh");   // 末级兜底：POSIX 标准，发行版皆有
   // config.ini [general] cwd=：启动工作目录。APPLaunch 以 /usr/share/APPLaunch
   // 为 WorkingDirectory 启动应用，不切换的话 PTY 子 shell 会落在那里。
   // home / ~ / $HOME → 家目录；~/xxx → 家目录下 xxx；其余按字面路径；空 = 继承。

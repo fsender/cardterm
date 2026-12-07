@@ -35,7 +35,7 @@ const char* kDefaultIni =
     "# Program started automatically when cardterm is launched (space-separated argv).\n"
     "# Default: $SHELL (keyword: runs the user's login shell from /etc/passwd).\n"
     "# In a new empty window, type $SHELL or shell + Enter to open the default shell.\n"
-    "# Leave empty to show the launcher instead (type a command there, e.g. bash/ssh).\n"
+    "# Leave empty to fall back to /bin/sh (launcher: open a window with Shift+switch).\n"
     "launch=$SHELL\n"
     "# Session backend: shell (default) = direct launch, session dies with cardterm;\n"
     "#   tmux = sessions survive exit/crash and reattach on restart (requires tmux).\n"
@@ -176,7 +176,7 @@ const char* kDefaultIni =
     "#   <version>             = program version, e.g. \"1.0.0\" (no 'v' prefix)\n"
     "#   <term_size_font_size> = terminal grid size (cells), e.g. \"53x17\"\n"
     "#   <pinyin_status>       = Chinese input status: \"OK\" / \"no library\" / \"unavailable\"\n"
-    "splash=<fgcolor=80c8ff>cardterm</fgcolor> <fgcolor=a0a0a0>v<version> terminal emulator</fgcolor> <fgcolor=ffffff><pty_id></fgcolor><br>  <fgcolor=FFFFFF><term_size_font_size></fgcolor> - Pinyin: <fgcolor=5AC7FF><pinyin_status></fgcolor><br>  fg16 <fgcolor=212421>##</fgcolor><fgcolor=F7285A>##</fgcolor><fgcolor=42B610>##</fgcolor><fgcolor=E7C700>##</fgcolor><fgcolor=21AED6>##</fgcolor><fgcolor=F7AEFF>##</fgcolor><fgcolor=10C39C>##</fgcolor><fgcolor=E7E7E7>##</fgcolor> <fgcolor=636163>##</fgcolor><fgcolor=FF4D52>##</fgcolor><fgcolor=31D752>##</fgcolor><fgcolor=EFEB31>##</fgcolor><fgcolor=5AC7FF>##</fgcolor><fgcolor=FFAAF7>##</fgcolor><fgcolor=21DFC6>##</fgcolor><fgcolor=FFFFFF>##</fgcolor><br>  bg16 <bgcolor=212421>  </bgcolor><bgcolor=F7285A>  </bgcolor><bgcolor=42B610>  </bgcolor><bgcolor=E7C700>  </bgcolor><bgcolor=21AED6>  </bgcolor><bgcolor=F7AEFF>  </bgcolor><bgcolor=10C39C>  </bgcolor><bgcolor=E7E7E7>  </bgcolor> <bgcolor=636163>  </bgcolor><bgcolor=FF4D52>  </bgcolor><bgcolor=31D752>  </bgcolor><bgcolor=EFEB31>  </bgcolor><bgcolor=5AC7FF>  </bgcolor><bgcolor=FFAAF7>  </bgcolor><bgcolor=21DFC6>  </bgcolor><bgcolor=FFFFFF>  </bgcolor><br>  RGB  <bgcolor=DC2828>  </bgcolor><bgcolor=28B450>  </bgcolor><bgcolor=325ADC>  </bgcolor><bgcolor=F0C828>  </bgcolor> <fgcolor=FF0000>TUI</fgcolor> <fgcolor=00FF00>CLI</fgcolor> <fgcolor=0000FF>colors</fgcolor><br>  Enter command (bash/ssh/codex...)<br>  to run it in this terminal.<br>  Fn+W / Fn+E: switch terminal window.<br>  Hold ESC for 2s: kill all and close.<br>  Press <fgcolor=F0C828>Fn+H</fgcolor> for more information.<br>\n";
+    "splash=<fgcolor=80c8ff>cardterm</fgcolor> <fgcolor=a0a0a0>v<version> terminal emulator</fgcolor> <fgcolor=ffffff><pty_id></fgcolor><br>  <fgcolor=FFFFFF><term_size_font_size></fgcolor> - Pinyin: <fgcolor=5AC7FF><pinyin_status></fgcolor><br>  fg16 <fgcolor=212421>##</fgcolor><fgcolor=F7285A>##</fgcolor><fgcolor=42B610>##</fgcolor><fgcolor=E7C700>##</fgcolor><fgcolor=21AED6>##</fgcolor><fgcolor=F7AEFF>##</fgcolor><fgcolor=10C39C>##</fgcolor><fgcolor=E7E7E7>##</fgcolor> <fgcolor=636163>##</fgcolor><fgcolor=FF4D52>##</fgcolor><fgcolor=31D752>##</fgcolor><fgcolor=EFEB31>##</fgcolor><fgcolor=5AC7FF>##</fgcolor><fgcolor=FFAAF7>##</fgcolor><fgcolor=21DFC6>##</fgcolor><fgcolor=FFFFFF>##</fgcolor><br>  bg16 <bgcolor=212421>  </bgcolor><bgcolor=F7285A>  </bgcolor><bgcolor=42B610>  </bgcolor><bgcolor=E7C700>  </bgcolor><bgcolor=21AED6>  </bgcolor><bgcolor=F7AEFF>  </bgcolor><bgcolor=10C39C>  </bgcolor><bgcolor=E7E7E7>  </bgcolor> <bgcolor=636163>  </bgcolor><bgcolor=FF4D52>  </bgcolor><bgcolor=31D752>  </bgcolor><bgcolor=EFEB31>  </bgcolor><bgcolor=5AC7FF>  </bgcolor><bgcolor=FFAAF7>  </bgcolor><bgcolor=21DFC6>  </bgcolor><bgcolor=FFFFFF>  </bgcolor><br>  RGB  <bgcolor=DC2828>  </bgcolor><bgcolor=28B450>  </bgcolor><bgcolor=325ADC>  </bgcolor><bgcolor=F0C828>  </bgcolor> <fgcolor=FF0000>TUI</fgcolor> <fgcolor=00FF00>CLI</fgcolor> <fgcolor=0000FF>colors</fgcolor><br>  Enter command ($SHELL/ssh/codex...)<br>  to run it in this terminal.<br>  Fn+W / Fn+E: switch terminal window.<br>  Hold ESC for 2s: kill all and close.<br>  Press <fgcolor=F0C828>Fn+H</fgcolor> for more information.<br>\n";
 
 void trim(char* s)
 {
@@ -234,10 +234,14 @@ std::string config_path()
 // （getpwuid pw_shell），缺失回退 /bin/sh。不做任何环境变量展开。
 std::string login_shell()
 {
+  // 登录 shell 解析：passwd 的 pw_shell 优先，退化到 $SHELL 环境变量，
+  // 最终兜底 /bin/sh（POSIX 标准，所有 Linux 发行版都有）。
   struct passwd* pw = getpwuid(getuid());
-  const char* sh = (pw != nullptr && pw->pw_shell != nullptr && *pw->pw_shell != '\0')
-                   ? pw->pw_shell : "/bin/sh";
-  return std::string(sh);
+  if (pw != nullptr && pw->pw_shell != nullptr && *pw->pw_shell != '\0')
+    return std::string(pw->pw_shell);
+  const char* env = getenv("SHELL");
+  if (env != nullptr && *env != '\0') return std::string(env);
+  return std::string("/bin/sh");
 }
 
 // 最近一次 load() 得到的配置（供 session 读取 splash/launch/toast）。

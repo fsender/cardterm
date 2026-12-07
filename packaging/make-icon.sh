@@ -1,7 +1,7 @@
-#!/bin/bash
+#!/bin/sh
 # make-icon.sh — extra/logo.svg → packaging/cardterm_100.png（APPLaunch 100×100 图标）
 #
-# 用法: bash packaging/make-icon.sh   （在仓库任意位置执行均可）
+# 用法: packaging/make-icon.sh   （在仓库任意位置执行均可）
 # 依赖: ImageMagick `convert`；优先用 headless Chromium 渲染 SVG（对
 #       clipPath/渐变/透明度还原准确），没有 Chromium 时退回 ImageMagick
 #       自带 MSVG 渲染（细节可能略有差异）。

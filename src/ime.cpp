@@ -566,11 +566,28 @@ bool try_load()
   return s_state == 1;
 }
 
+// 预热：rime 词典/翻译表在首次查询时才懒加载，会卡中文模式下键入的第一个字母。
+// 在切换到中文的瞬间用哑按键+取候选强制加载（可接受切换时的秒级卡顿，
+// 不接受输入过程中的卡顿）；加载后撤销哑按键并复位组词状态。
+static void warm_up()
+{
+  if (s_sess == 0 || s_api == nullptr) return;
+  if (s_api->process_key != nullptr) {
+    s_api->process_key(s_sess, (int)'a', 0);
+    RimeContext ctx;
+    RIME_STRUCT_INIT(RimeContext, ctx);
+    if (s_api->get_context(s_sess, &ctx)) s_api->free_context(&ctx);
+    s_api->process_key(s_sess, 0xff08, 0);            // BackSpace：撤销哑按键
+  }
+  if (s_api->clear_composition != nullptr) s_api->clear_composition(s_sess);
+}
+
 bool begin()
 {
   if (!s_pref_enabled) return false;   // config [ime] enable_zh_cn_input=false：功能禁用
   if (s_cn) return true;
   if (!engine_load()) return false;
+  warm_up();                           // 词典懒加载挪到切换瞬间（1.5.0）
   s_cn = true;
   return true;
 }

@@ -54,7 +54,7 @@
 ```bash
 cmake --preset aarch64-cross && cmake --build build -j"$(nproc)"
 bash packaging/build-deb.sh          # → dist/cardterm_<ver>-1_arm64.deb
-sudo dpkg -i dist/cardterm_1.4.3-1_arm64.deb
+sudo dpkg -i dist/cardterm_1.5.0-1_arm64.deb
 ```
 
 安装后 APPLaunch 里出现 **cardterm** 启动项（`/usr/share/APPLaunch/bin/cardterm`），
