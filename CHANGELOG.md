@@ -10,9 +10,9 @@ cardterm 版本变更记录（格式参考 Keep a Changelog）。
 - **切窗自动启动**：`Fn+W/E`、`Super+W/E`（外接等价）、`Ctrl+Alt+F1~F12` 切到
   尚未初始化（无程序运行）的窗口时自动启动 Shell；`Shift+` 同键 = 切空终端（起始页）。
   启动命令优先级：命令行传入（`cardterm bash`，每个新窗都运行它）> `config [general]`
-  `launch=`（默认 `$SHELL` → 登录 shell）；两者皆空 = 纯切窗不启动。帮助页（Fn+H）、
-  关窗/程序退出跳转等其他入口保持现状。死亡记录窗口也自动启动（记录与退出码 toast
-  保留，shell 在记录下方启动）。
+  `launch=`（默认 `$SHELL` → 登录 shell）> `/bin/sh`（POSIX 兜底，发行版皆有）。
+  帮助页（Fn+H）、关窗/程序退出跳转等其他入口保持现状。死亡记录窗口也自动启动（记录与
+  退出码 toast 保留，shell 在记录下方启动）。
 - **`Super+F1~F12` 不再切窗**：按 kitty 键盘协议语义把组合键（含 super 修饰位）
   原样透传给终端（如 Super+F1 → `CSI 1;9 P`、Super+F5 → `CSI 15;9~`）；外接切窗
   统一用 `Ctrl+Alt+F1~F12`（独占键盘下拦截该组合，避免与 Linux 控制台切换冲突，
@@ -28,7 +28,7 @@ cardterm 版本变更记录（格式参考 Keep a Changelog）。
   窗口数配置 ≠12 时全链路按实际槽数构造（越界直切仅 toast 提示），末窗关闭/退出语义保持。
 - **代码去 shell 程序名**：不再出现任何具体 shell 程序名（一律 `$SHELL` 机制）——
   默认命令/提示行/帮助页/默认开屏/配置模板示例改用 `$SHELL`；登录 shell 解析改为
-  passwd `pw_shell` → `$SHELL` 环境变量（不再写死 `/bin/sh`）；`$SHELL`/`shell`
+  passwd `pw_shell` → `$SHELL` 环境变量 → `/bin/sh` 兜底（POSIX 标准）；`$SHELL`/`shell`
   关键词在 spawn 公共路径统一展开；打包脚本 shebang 改 `#!/bin/sh`。
 - **废弃窗口自动清扫（曾活跃位）**：窗口元数据新增"曾活跃"位（8 个布尔抠进 1 字节
   位域，结构体零增长）——向窗口注入按键/粘贴/缩放/键入命令回车即置 1（粘滞），
