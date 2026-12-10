@@ -41,6 +41,7 @@
 namespace ime {
 namespace {
 
+
 // ── 引擎句柄（进程级常驻）────────────────────────────────────────
 void*          s_dl = nullptr;
 RimeApi*       s_api = nullptr;
@@ -340,6 +341,7 @@ void symbol_close()
 // 符号框按键：返回 true = 已消费；关框后落到 rime 路径的键返回 false
 bool symbol_key(const std::string& name, const kbd::KeyEvent& kev, std::string* commit)
 {
+  if ((kev.mods & 6) != 0) return false;   // Ctrl/Alt 组合键直通终端，不碰符号框
   const bool sh = (kev.mods & 1) != 0;
   const int pages = (sym_count() + kPerPage - 1) / kPerPage;
   auto cur = [&]() { return s_sym_page * kPerPage + s_sym_sel; };
@@ -580,6 +582,7 @@ static void warm_up()
     s_api->process_key(s_sess, 0xff08, 0);            // BackSpace：撤销哑按键
   }
   if (s_api->clear_composition != nullptr) s_api->clear_composition(s_sess);
+  ime::script_warm();               // 显示层懒加载（OpenCC 字典 ~490ms）挪到切换瞬间
 }
 
 bool begin()
@@ -587,7 +590,7 @@ bool begin()
   if (!s_pref_enabled) return false;   // config [ime] enable_zh_cn_input=false：功能禁用
   if (s_cn) return true;
   if (!engine_load()) return false;
-  warm_up();                           // 词典懒加载挪到切换瞬间（1.5.0）
+  warm_up();                           // 词典/显示层懒加载挪到切换瞬间（1.5.0/1.5.1）
   s_cn = true;
   return true;
 }
@@ -631,6 +634,15 @@ void cancel()
     s_api->clear_composition(s_sess);
 }
 
+// ASCII 标点判定（组词态统一走"先上屏高亮词再出标点"语义）。
+// 撇号 ' 不在其列：它是 rime 手工音节分隔符（ni'hao），用户要它并入组词。
+bool is_punct(char c)
+{
+  const unsigned char u = (unsigned char)c;
+  return (u >= 0x21 && u <= 0x2F) || (u >= 0x3A && u <= 0x40) ||
+         (u >= 0x5B && u <= 0x60) || (u >= 0x7B && u <= 0x7E);
+}
+
 bool handle_key(const std::string& name, const kbd::KeyEvent& kev, std::string* commit)
 {
   if (commit != nullptr) commit->clear();
@@ -646,47 +658,63 @@ bool handle_key(const std::string& name, const kbd::KeyEvent& kev, std::string* 
 
   // ── 组词中 ────────────────────────────────────────────────────
   if (s_composing) {
-    if (name == "Esc")   { rime_key(0xff1b, 0, commit); return true; }
-    if (name == "Bksp")  { rime_key(0xff08, 0, commit); return true; }
-    if (name == "Enter") { rime_key(0xff0d, 0, commit); return true; }  // 原样上屏字母
-    if (name == " ")     {
-      if (s_cands.empty()) {
-        // 0 候选：空格不再吞——原样上屏已输入字母并补一个空格（"hello world"）
-        if (commit != nullptr) { *commit = s_preedit; *commit += ' '; }
-        cancel();
-      } else {
-        select_at(s_page * kPerPage + s_sel, commit);
+    // Ctrl/Alt 组合键一律直通终端（1.5.1：不触发/不干预输入框）：所有 IME
+    // 动作键都要求无 ctrl/alt，组合键由调用方送 PTY（Ctrl+C 逃生口、
+    // Ctrl+方向等编辑键照常到应用）。
+    if (!ct && !al) {
+      if (name == "Esc")   { rime_key(0xff1b, 0, commit); return true; }
+      if (name == "Bksp")  { rime_key(0xff08, 0, commit); return true; }
+      if (name == "Enter") { rime_key(0xff0d, 0, commit); return true; }  // 原样上屏字母
+      if (name == " ")     {
+        if (s_cands.empty()) {
+          // 0 候选：空格不再吞——原样上屏已输入字母并补一个空格（"hello world"）
+          if (commit != nullptr) { *commit += take_raw(); *commit += ' '; }
+        } else {
+          select_at(s_page * kPerPage + s_sel, commit);
+        }
+        return true;
       }
-      return true;
-    }
-    // 句号与逗号语义对齐（rime 把 "." "," 当音节分隔符会原样出 "shijie."/"ni,hao"）：
-    // 先上屏高亮词（0 候选则原样上屏字母），再交 rime 出全角句号/逗号。
-    if ((name == "." || name == ",") && !ct && !al) {
-      if (s_cands.empty()) {
-        if (commit != nullptr) *commit = s_preedit;
-        cancel();
-      } else {
-        select_at(s_page * kPerPage + s_sel, commit);
+      // 标点统一语义（1.5.1：原仅 "." "," 有此处理；@ # $ % … 等标点此前直接
+      // 交 rime 会被并进音节串致 0 候选 → "无候选词"提示框；"." "," 被 rime 当
+      // 音节分隔符会原样出 "shijie."/"ni,hao"）：先上屏高亮词（0 候选或部分
+      // 选词残余则原样上屏键入字母），再出标点。手工分隔符 ' 除外——用户要的
+      // 音节分隔，继续并入组词。
+      // 标点来源分两路：上档（Shift+标点）= 键面符号原样上屏（半角；外接
+      // 键盘验收口径 Shift+, → "<"，板载同一语义）；未上档 = 交 rime punctuator
+      // 出全角/选择框（，。→"，""。"）。
+      if (name.size() == 1 && name[0] != '\'' && is_punct(name[0])) {
+        if (s_cands.empty()) {
+          if (commit != nullptr) *commit += take_raw();
+        } else {
+          select_at(s_page * kPerPage + s_sel, commit);
+          if (s_composing) {        // 部分选词残余（如 "尼hao"）：残余拼音原样上屏
+            if (commit != nullptr) *commit += take_raw();
+          }
+        }
+        if (sh) {
+          if (commit != nullptr) *commit += name;   // 上档：键面符号（半角）
+        } else {
+          std::string extra;
+          rime_key((unsigned char)name[0], 0, &extra);
+          if (commit != nullptr) *commit += extra;
+        }
+        return true;
       }
-      std::string extra;
-      rime_key((unsigned char)name[0], sh ? 1 : 0, &extra);
-      if (commit != nullptr) *commit += extra;
-      return true;
+      if (name.size() == 1 && name[0] >= '1' && name[0] <= '9') {
+        select_at(s_page * kPerPage + (name[0] - '1'), commit);
+        return true;
+      }
+      if (name == "Tab" || name == "PgDn" || name == "PgUp") {
+        const int delta = (name == "PgUp" || (name == "Tab" && sh)) ? -1 : +1;
+        page_turn(delta);
+        return true;
+      }
+      if (name == "Up" || name == "Dn" || name == "Lt" || name == "Rt") {
+        move_grid(name, (int)s_cands.size(), s_page, s_sel);
+        return true;
+      }
     }
-    if (name.size() == 1 && name[0] >= '1' && name[0] <= '9') {
-      select_at(s_page * kPerPage + (name[0] - '1'), commit);
-      return true;
-    }
-    if (name == "Tab" || name == "PgDn" || name == "PgUp") {
-      const int delta = (name == "PgUp" || (name == "Tab" && sh)) ? -1 : +1;
-      page_turn(delta);
-      return true;
-    }
-    if (name == "Up" || name == "Dn" || name == "Lt" || name == "Rt") {
-      move_grid(name, (int)s_cands.size(), s_page, s_sel);
-      return true;
-    }
-    // 字母/标点 → rime（标点由 punctuator 转全角直接上屏）
+    // 字母/手工分隔符 ' → rime（其余标点已由上方统一处理）
     if (name.size() == 1 && (unsigned char)name[0] >= 0x20 && !ct && !al) {
       rime_key((unsigned char)name[0], sh ? 1 : 0, commit);
       // 7 汉字上限：本键令分隔符超过 6 个（音节 > 7）→ 退格撤销、丢弃该字母
@@ -703,6 +731,12 @@ bool handle_key(const std::string& name, const kbd::KeyEvent& kev, std::string* 
   // ── 未组词 ────────────────────────────────────────────────────
   if (name == "i" && !sh && !ct && !al) { symbol_open(); return true; }
   if (name.size() == 1 && (unsigned char)name[0] >= 0x21 && !ct && !al) {
+    // 上档标点 = 键面符号原样上屏（半角；同组词态，外接 Shift+, → "<"）；
+    // 未上档标点/字母照旧交 rime（punctuator 全角/选择框）
+    if (sh && name[0] != '\'' && is_punct(name[0])) {
+      if (commit != nullptr) *commit += name;
+      return true;
+    }
     return rime_key((unsigned char)name[0], sh ? 1 : 0, commit);
     // rime 未消费（如裸数字）→ false → 调用方放行给程序
   }

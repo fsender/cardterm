@@ -411,8 +411,12 @@ void poll_mods()
     // 若本代 Shift 已经被某个字符用掉（used），说明固件是在字符之后才补报
     // One-shot（迟到的上膛）——丢弃令牌并作废本代逻辑按住，否则这一次性上档
     // 会落到第二个字符上（用户实测的"第二个字母仍大写"根因）。
+    // 例外（1.5.1）：修饰键仍在按住（down）时报到 One-shot = 用户正按住
+    // Fn/Sym 连打（如按住 Sym 输 "，。"）——换层是用户本意，不得作废；
+    // 否则下一个符号键会被换层补偿还原成基础层字母（中文态把逗号变成字母
+    // 并进拼音 → "无候选词"，真机复现）。
     if (nw == MOD_ONESHOT && old != MOD_ONESHOT) {
-      if (m.used) {
+      if (m.used && !m.down) {
         m.one_shot = false;
         m.stale    = true;
       } else {
@@ -981,9 +985,12 @@ void process(const struct input_event& ev)
   //    留到第二个键，第二键会以 Fn/Sym 层的键码到达（例如 Fn+A 位置的
   //    KEY_MUTE）；用 MSC_SCAN 反查基础层键码把它还原成本来的按键。
   //    按下时记录 rx→base，松开复用同一映射（保持按下/松开键码一致）。
+  //    双保险（1.5.1）：修饰键仍按住时不还原（换层是用户本意，见 poll_mods）。
   uint16_t code = rx_code;
   if (val == 1) {
-    if (g_mods[kModFn].stale || g_mods[kModSym].stale) {
+    const bool sym_stale = g_mods[kModSym].stale && !g_mods[kModSym].down;
+    const bool fn_stale  = g_mods[kModFn].stale && !g_mods[kModFn].down;
+    if (fn_stale || sym_stale) {
       const uint16_t base = base_keycode_for_scan(scan);
       if (base != 0 && base != rx_code) {
         code = base;

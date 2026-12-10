@@ -2244,8 +2244,9 @@ int run(const std::vector<std::string>& first_cmd, const term::Options& opt)
           }
           if (ime::composing()) {
             // 正在输入中文：除长按 Esc（Quit 通道）外全拦；
-            // 仅放行 Ctrl/Alt 单字符控制键给 PTY（^C 等逃生口），启动器全拦
-            if (w.open && (kev.mods & 6) != 0 && t.size() == 1) send_key(w, t, kev);
+            // Ctrl/Alt 组合键直通 PTY（^C 等逃生口；Ctrl+Enter/Tab/方向等
+            // 编辑键同样到应用——1.5.1：原先只放行单字符），启动器全拦
+            if (w.open && (kev.mods & 6) != 0) send_key(w, t, kev);
             break;
           }
         }

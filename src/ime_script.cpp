@@ -292,4 +292,16 @@ void script_filter(Script mode, const std::string& py,
   }
 }
 
+void script_warm()
+{
+  tbls();                       // iconv GB2312/BIG5 字表
+  Occ& o = occ();               // OpenCC dlopen + 双向字典加载（大头）
+  std::string y;
+  if (o.t2s != nullptr) occ_conv(true, "們", &y);   // 真实转换走通全路径
+  if (o.s2t != nullptr) occ_conv(false, "们", &y);
+  Tbls& t = tbls();
+  t.gb.has(0x4F60);             // iconv 成员性查询热身
+  t.b5.has(0x4F60);
+}
+
 }  // namespace ime

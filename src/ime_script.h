@@ -46,4 +46,9 @@ void script_filter(Script mode, const std::string& py,
 // 纯度（自检/测试）：每个汉字属于目标字表（非汉字恒通过）。
 bool script_pure(Script mode, const std::string& s);
 
+// 预热：强制完成 OpenCC dlopen/双向字典加载与 iconv 字表初始化（含一次真实
+// 转换走通全路径）。切换到中文的瞬间调用，把显示层的懒加载挪出首次按键
+// （实测 OpenCC 字典加载 ~490ms，落进首键就是数百毫秒卡顿）。
+void script_warm();
+
 }  // namespace ime
