@@ -177,7 +177,7 @@ cardterm/
 
 ## 字体与第三方资产 / Credits
 
-**代码**：MIT（见 [LICENSE](LICENSE)）。vendor 的 LovyanGFX 保留其原始许可
+**代码**：MITNC-1.0（见 [LICENSE](LICENSE)）。vendor 的 LovyanGFX 保留其原始许可
 （`lib/LovyanGFX-1.3.0/license.txt`，FreeBSD / 2-clause BSD）。
 
 三套点阵字体表均为生成物（`src/term_font*.h`），由下列字体**烘焙/子集化/重绘**而来：
@@ -189,7 +189,7 @@ cardterm/
 | [寒蝉点阵体 ChillBitmap](https://github.com/Warren2060/ChillBitmap) 7px | 4×7 Unicode 主体 | SIL OFL-1.1（保留字体名）+ 7px 自定义条款 | warren2060 / ChillType |
 | [Fusion Pixel Font](https://github.com/TakWolf/fusion-pixel-font) 10px / 8px Monospaced | 6×10 / 4×7 / 8×14 兜底 | SIL OFL-1.1 | TakWolf |
 | **文泉驿点阵宋体 14px**（WenQuanYi Bitmap Song） | **8×14 Unicode/CJK 主体** | **GPL-2.0 + 字体嵌入例外** | [wenq.org](http://wenq.org/) / [SourceForge](https://sourceforge.net/projects/wqy/files/wqy-bitmapfont/) |
-| 手绘 ASCII（4×6）与西文/CP437 符号 | 4×7 ASCII；8×14 西文 | MIT（随项目） | Hand-drawn by fsender |
+| 手绘 ASCII（4×6）与西文/CP437 符号 | 4×7 ASCII；8×14 西文 | MITNC-1.0（随项目） | Hand-drawn by fsender |
 
 **再分发义务摘要**（完整清单、版权行、逐项 URL 与义务见
 **[docs/ATTRIBUTION.md](docs/ATTRIBUTION.md)**）：
@@ -198,7 +198,7 @@ cardterm/
   二进制分发——已随 deb 安装到 `/usr/share/doc/cardterm/fonts/`。
 - **8×14 表包含文泉驿点阵宋体（GPL-2.0）的字体数据**，且是子集化/重绘后的修改版：
   分发时必须附 GPL-2 文本，并提供该字体的对应源码（BDF/生成脚本）；该字体数据不能按
-  MIT 单独再许可（cardterm 代码本身仍是 MIT，属聚合关系）。
+  MITNC-1.0 单独再许可（cardterm 代码本身为 MITNC-1.0，属聚合关系）。
 - 二进制分发还需随附 LovyanGFX 的 FreeBSD 许可（其中已含 Adafruit glcdfont 的 BSD 段）。
 - deb 已随包补齐上述材料（`/usr/share/doc/cardterm/`：`fonts/WenQuanYi/COPYING-GPL-2.0.txt`、
   `fonts/WenQuanYi/source/`、LovyanGFX/Adafruit 通知、`LICENSE`）。

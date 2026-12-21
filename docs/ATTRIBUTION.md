@@ -4,12 +4,12 @@
 > 本文档是 cardterm **开源再分发时的权威归属说明**。它不改变任何代码/字体的许可，
 > 也不构成法律意见；有疑义时以各上游许可原文为准。
 
-**English summary** — cardterm's own code is MIT (see [`../LICENSE`](../LICENSE));
+**English summary** — cardterm's own code is MITNC-1.0 (see [`../LICENSE`](../LICENSE));
 it vendors LovyanGFX 1.3.0 (FreeBSD), embeds three baked bitmap font tables built from
 Adafruit glcdfont (BSD-2-Clause), BoutiqueBitmap9x9 1.93 (SIL OFL-1.1),
 ChillBitmap 7px (SIL OFL-1.1 + reserved font name), Fusion Pixel 10px/8px Monospaced
 (SIL OFL-1.1), and WenQuanYi Bitmap Song 14px (**GPL-2.0 with font embedding exception**),
-plus hand-drawn ASCII/Western glyphs by the cardterm author (MIT). The per-item license,
+plus hand-drawn ASCII/Western glyphs by the cardterm author (MITNC-1.0). The per-item license,
 source URL, usage and redistribution obligations (including the GPL font obligations that
 apply to the 8×14 table) are listed below. **Before publishing a binary/deb you must ship
 the license texts listed in §4/§5** — the current `.deb` still lacks the WenQuanYi GPL text,
@@ -21,17 +21,17 @@ the Adafruit BSD notice and the LovyanGFX license.
 
 | 资产 | 版本 / 日期 | 版权 / 作者 | 许可证 | 在 cardterm 中的用途 |
 |---|---|---|---|---|
-| cardterm 代码 | 0.7.2 | © 2026 fsender | **MIT**（[`LICENSE`](../LICENSE)） | 程序本体 |
+| cardterm 代码 | 0.7.2 | © 2026 fsender | **MITNC-1.0**（[`LICENSE`](../LICENSE)） | 程序本体 |
 | LovyanGFX（vendored） | 1.3.0 | © 2020 lovyan03 及贡献者 | **FreeBSD**（2-clause BSD） | `/dev/fb0` 面板驱动、绘图（`Panel_fb`） |
 | Adafruit glcdfont（经 LovyanGFX Font0） | 5×7，2012 | © 2012 Adafruit Industries | **BSD 2-Clause** | 6×10 的 ASCII 0x20–0x7E |
-| 手绘 4×6 ASCII | — | cardterm 作者 | **MIT**（随项目） | 4×7 的 ASCII 0x00–0x7F |
-| 手绘西文 / CP437 符号 | — | cardterm 作者 | **MIT**（随项目） | 8×14 的西文与 CP437 符号位 |
+| 手绘 4×6 ASCII | — | cardterm 作者 | **MITNC-1.0**（随项目） | 4×7 的 ASCII 0x00–0x7F |
+| 手绘西文 / CP437 符号 | — | cardterm 作者 | **MITNC-1.0**（随项目） | 8×14 的西文与 CP437 符号位 |
 | BoutiqueBitmap9x9（精品點陣體9×9） | 1.93 | © 2020–2022《字言字語》Cen-cyun / Luke Liu；基于 M+ BITMAP FONTS（© COZ）与 BestTen-DOT | **SIL OFL-1.1**（保留字体名） | 6×10 的非 ASCII 主体；8×14 兜底 |
 | ChillBitmap（寒蝉点阵体）7px | 7px（2020–2022 warren2060 / 2024 ChillType） | © 2020–2022 warren2060；© 2024 ChillType；基于 美咲フォント（© 2002–2021 Num Kadoma）等 | **SIL OFL-1.1**（保留字体名）+ 7px 自定义许可条款 | 4×7 的 Unicode 主体 |
 | Fusion Pixel 10px Monospaced（缝合像素字体） | 本地 BDF 生成于 2026-11-20；对应上游 release 2026.11.10（素材未记录版本号） | © 2022 TakWolf 及贡献者 | **SIL OFL-1.1** | 6×10 的兜底（Hangul/盲文/更广 BMP）；8×14 的最终兜底 |
 | Fusion Pixel 8px Monospaced zh_Hans | 2026.11.10 | © 2022 TakWolf 及贡献者；含 Ark Pixel / Misaki / MisekiBitmap / BoutiqueBitmap7x7 / Galmuri 字形 | **SIL OFL-1.1**（另附上游各字体通知） | 4×7 的兜底（Hangul/盲文/制表符/几何图形等） |
 | 文泉驿点阵宋体（WenQuanYi Bitmap Song） | 0.9.9.8（Release 8；发行包 1.0.0-RC1） | © 2004–2010 WenQuanYi Project Board of Trustees 与 Qianqian Fang | **GPL-2.0 + 字体嵌入例外**（见 §3.5 的表述差异） | 8×14 的 Unicode/CJK 主体；另用 10pt/9pt 版本兜底 |
-| 参数化制表符/方块/盲文 | — | cardterm 作者（`tools/boxdraw.py` 及生成器） | **MIT**（随项目） | 三套字体表统一重绘 U+2500–259F / U+2800–28FF |
+| 参数化制表符/方块/盲文 | — | cardterm 作者（`tools/boxdraw.py` 及生成器） | **MITNC-1.0**（随项目） | 三套字体表统一重绘 U+2500–259F / U+2800–28FF |
 
 字体表字形数（`src/term_font*.h` 中 `FontTable::count` 的实测值，供核对）：
 6×10 = **26,163**，4×7 = **29,081**，8×14 = **43,429**。
@@ -51,10 +51,10 @@ the Adafruit BSD notice and the LovyanGFX license.
 
 ## 2. cardterm 自己的代码与素材
 
-- **代码**：MIT，Copyright (c) 2026 fsender，全文见根目录 [`LICENSE`](../LICENSE)。
+- **代码**：MITNC-1.0，Copyright (c) 2026 fsender，全文见根目录 [`LICENSE`](../LICENSE)。
 - **手绘字形**：`extra/cardterm_font.png`（4×6 ASCII，用于 4×7）、
   `extra/cardterm_1.png`（8×14 西文/CP437 符号）由 cardterm 作者手工绘制，
-  随项目按 MIT 发布。生成脚本（`gen_term_font.py`、`build_small_font.py`、
+  随项目按 MITNC-1.0 发布。生成脚本（`gen_term_font.py`、`build_small_font.py`、
   `build_wqy8x14.py`、`boxdraw.py`）在工作区同级 `helloworld_customfont/tools/`，
   **不随 cardterm 仓库分发**（见上方“素材可见性”）。
 - `extra/logo.svg` 目前未入库（`git status` 显示未跟踪），若要随开源发布，
@@ -163,8 +163,8 @@ the Adafruit BSD notice and the LovyanGFX license.
   随分发提供 GPL-2 文本 + 该字体的“源码”（`extra_assets/fonts/cardterm_wqy_8x14.bdf`
   与 `helloworld_customfont/tools/build_wqy8x14.py`）或书面提供承诺。
   注意这两项**目前都不在 cardterm 仓库内**（在工作区同级目录），发布前必须另行提供。
-  MIT 的 cardterm 代码与 GPL 字体数据是“聚合”（mere aggregation）：代码可继续 MIT，
-  但必须明确声明二进制里包含 GPL-2.0 字体数据，且该部分不可按 MIT 单独再许可。
+  MITNC-1.0 的 cardterm 代码与 GPL 字体数据是“聚合”（mere aggregation）：代码可继续 MITNC-1.0，
+  但必须明确声明二进制里包含 GPL-2.0 字体数据，且该部分不可按 MITNC-1.0 单独再许可。
 
 ### 3.6 Fusion Pixel（缝合像素字体）10px / 8px
 
@@ -193,7 +193,7 @@ the Adafruit BSD notice and the LovyanGFX license.
 
 - `tools/boxdraw.py` 与生成器对 U+2500–U+259F、U+2800–28FF 按目标单元程序化重绘
   （比上游字形更适合 4/6/8px 终端单元）。这部分代码/数据由 cardterm 作者创作，
-  按项目 MIT 发布；它替换了上游字体在这些码位的字形，因此不额外产生上游义务。
+  按项目 MITNC-1.0 发布；它替换了上游字体在这些码位的字形，因此不额外产生上游义务。
 
 ---
 
@@ -201,7 +201,7 @@ the Adafruit BSD notice and the LovyanGFX license.
 
 | 义务 | 许可依据 | 现状 | 需要做什么（建议优先级 P0/P1/P2） |
 |---|---|---|---|
-| cardterm 代码许可 | MIT | 源码有 `LICENSE` | deb 增加 `/usr/share/doc/cardterm/copyright`（含 MIT 全文与下方第三方清单），P1 |
+| cardterm 代码许可 | MITNC-1.0 | 源码有 `LICENSE` | deb 增加 `/usr/share/doc/cardterm/copyright`（含 MITNC-1.0 全文与下方第三方清单），P1 |
 | LovyanGFX 许可 | FreeBSD 2-clause（二进制形式须在文档/材料中复现版权+条件+免责） | 源码有 `lib/LovyanGFX-1.3.0/license.txt`；**deb 未包含** | 把 `license.txt` 装进 deb 文档目录，P0 |
 | Adafruit glcdfont 许可 | BSD-2（同上，二进制形式义务） | **deb 未包含** | 随 LovyanGFX `license.txt` 一并装入即可（其中含 Adafruit_GFX 段），P0 |
 | BoutiqueBitmap9x9 | OFL-1.1 §2/§3/§5 | `packaging/fonts/BoutiqueBitmap9x9/OFL.txt` 完整，deb 已装 | 保持现状；确认打包时该目录整体复制，P2 |
@@ -220,16 +220,15 @@ cardterm 自己的 `copyright` 文件；另外字体源文件/生成脚本本身
 
 ## 5. 项目许可证状态（任务要求的 LICENSE 检查）
 
-- 根目录**已有** `LICENSE`：**MIT**，`Copyright (c) 2026 fsender`。
-  因此本任务不涉及“缺 LICENSE 需要自行选择许可证”的情形，也**不需要**替项目所有者选许可证。
+- 根目录 `LICENSE` 已更新为：**MITNC-1.0**，`Copyright (c) 2026 fsender`；原 MIT 文本可通过 Git 历史查看。
 - 已使用的第三方许可证清单（分发时需随附的文本）：
-  1. **MIT**（cardterm 代码）；
+  1. **MITNC-1.0**（cardterm 代码）；
   2. **FreeBSD / BSD-2-Clause**（LovyanGFX；Adafruit glcdfont 的 BSD 段包含在 LovyanGFX `license.txt` 中）；
   3. **SIL OFL-1.1**（BoutiqueBitmap9x9、ChillBitmap 7px、Fusion Pixel 10px/8px，
      其中 ChillBitmap 另附 7px 自定义条款与美咲フォント通知）；
   4. **GPL-2.0 + 字体嵌入例外**（文泉驿点阵宋体 14px/10pt/9pt——8×14 表）。
-- 建议项目所有者在发布说明中明确：**“cardterm 代码 MIT；内置 8×14 字体表含 GPL-2.0
-  数据，随源码/字体 BDF 一起分发”**，避免把整个二进制简单标成 MIT-only。
+- 建议项目所有者在发布说明中明确：**“cardterm 代码 MITNC-1.0；内置 8×14 字体表含 GPL-2.0
+  数据，随源码/字体 BDF 一起分发”**，避免把整个二进制简单标成仅一个许可证。
 
 ---
 

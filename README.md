@@ -200,7 +200,7 @@ cardterm/
 
 ## Fonts & third-party assets / Credits
 
-**Code**: MIT (see [LICENSE](LICENSE)). The vendored LovyanGFX keeps its original license
+**Code**: MITNC-1.0 (see [LICENSE](LICENSE)). The vendored LovyanGFX keeps its original license
 (`lib/LovyanGFX-1.3.0/license.txt`, FreeBSD / 2-clause BSD).
 
 The three bitmap font tables (`src/term_font*.h`) are generated artifacts, baked /
@@ -213,7 +213,7 @@ subset / redrawn from the fonts below:
 | [ChillBitmap](https://github.com/Warren2060/ChillBitmap) 7px | 4×7 Unicode body | SIL OFL-1.1 (reserved name) + 7px terms | warren2060 / ChillType |
 | [Fusion Pixel Font](https://github.com/TakWolf/fusion-pixel-font) 10px / 8px Monospaced | 6×10 / 4×7 / 8×14 fallback | SIL OFL-1.1 | TakWolf |
 | **WenQuanYi Bitmap Song 14px** | **8×14 Unicode/CJK body** | **GPL-2.0 + font exception** | [wenq.org](http://wenq.org/) / [SourceForge](https://sourceforge.net/projects/wqy/files/wqy-bitmapfont/) |
-| Hand-drawn ASCII (4×6) & Latin/CP437 symbols | 4×7 ASCII; 8×14 Latin | MIT (with the project) | Hand-drawn by fsender |
+| Hand-drawn ASCII (4×6) & Latin/CP437 symbols | 4×7 ASCII; 8×14 Latin | MITNC-1.0 (with the project) | Hand-drawn by fsender |
 
 **Redistribution obligations (summary)** — full copyright lines, per-item URLs and duties
 in **[docs/ATTRIBUTION.md](docs/ATTRIBUTION.md)**:
@@ -223,8 +223,8 @@ in **[docs/ATTRIBUTION.md](docs/ATTRIBUTION.md)**:
   `/usr/share/doc/cardterm/fonts/`.
 - **The 8×14 table contains WenQuanYi Bitmap Song (GPL-2.0) font data** in subset/modified
   form: distribution must include the GPL-2 text and the corresponding source of that font
-  (BDF + generator script). That font data cannot be re-licensed under MIT — the cardterm
-  code itself remains MIT (aggregation).
+  (BDF + generator script). That font data cannot be re-licensed under MITNC-1.0 — the cardterm
+  code itself is MITNC-1.0 (aggregation).
 - Binary distribution must also carry the LovyanGFX FreeBSD license (which includes the
   Adafruit glcdfont BSD notice).
 - The deb ships all of the above at `/usr/share/doc/cardterm/`

@@ -13,7 +13,7 @@
       "github": "fsender",
       "display_name": "fsender"
     },
-    "license": "MIT (source code); GPL-2.0 (binary bundles WenQuanYi Bitmap Song font data)",
+    "license": "MITNC-1.0 (source code); GPL-2.0 (binary bundles WenQuanYi Bitmap Song font data)",
     "source_repo": "https://github.com/fsender/cardterm",
     "share_code": "TERM",
     "permissions": {
